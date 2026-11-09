@@ -18,6 +18,7 @@ import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatDiffStat
 import ai.openclaw.app.chat.ChatFastMode
+import ai.openclaw.app.chat.ChatLivePhaseCheckpoint
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatMessageCost
@@ -235,7 +236,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.chrisbanes.haze.HazeState
@@ -257,7 +257,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -306,10 +305,6 @@ import androidx.window.layout.DisplayFeature
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -450,8 +445,13 @@ internal fun ChatScreen(
   val gatewayAgents by viewModel.gatewayAgents.collectAsState()
   val thinkingLevel by viewModel.chatThinkingLevel.collectAsState()
   val thinkingLevelSelection by viewModel.chatThinkingLevelSelection.collectAsState()
-  val streamingAssistantText = rememberThrottledStreamText(viewModel.chatStreamingAssistantText)
-  val streamingThinkingText = rememberThrottledStreamText(viewModel.chatStreamingThinkingText)
+  // Stream snapshots stay unthrottled: the gateway already paces deltas at
+// ~75ms, and the live phase splitter must see the same text the controller
+// snapshotted when a tool started. A one-frame lag there duplicated or dropped
+// the pre-tool prose.
+  val streamingAssistantText by viewModel.chatStreamingAssistantText.collectAsState()
+  val streamingThinkingText by viewModel.chatStreamingThinkingText.collectAsState()
+  val livePhaseCheckpoints by viewModel.chatLivePhaseCheckpoints.collectAsState()
   var toolDetailSheet by remember { mutableStateOf<ToolActivityDetail?>(null) }
   val pendingToolCalls by viewModel.chatPendingToolCalls.collectAsState()
   val subagentActivities by viewModel.chatSubagentActivities.collectAsState()
@@ -1217,6 +1217,7 @@ internal fun ChatScreen(
     questions = questionsForSession(questions, sessionKey, mainSessionKey, activeAgentId),
     streamingAssistantText = streamingAssistantText,
     streamingThinkingText = streamingThinkingText,
+    livePhaseCheckpoints = livePhaseCheckpoints,
     onToolDetail = { detail -> toolDetailSheet = detail },
     healthOk = healthOk,
     gatewayOffline = gatewayOffline,
@@ -2063,37 +2064,6 @@ private fun ChatHeader(
   }
 }
 
-/**
- * Gateway text deltas arrive far faster than the transcript can be rebuilt:
- * every delta used to invalidate the whole timeline, so a busy reply spent the
- * frame budget recomposing instead of animating — the typewriter stalled and
- * the text landed in lumps. Conflating down to one update per interval keeps
- * the text current without recomposing more than ~16 times a second.
- */
-@Composable
-private fun rememberThrottledStreamText(source: StateFlow<String?>): String? {
-  var shown by remember { mutableStateOf(source.value) }
-  // Collect into a single pending slot, then publish at most once per frame.
-  // StateFlow already conflates equal/latest values, so this avoids both a
-  // backlog and the old polling race that could miss a short-lived final chunk.
-  LaunchedEffect(source) {
-    var pending = source.value
-    val collector =
-      launch {
-        source.collect { latest -> pending = latest }
-      }
-    try {
-      while (currentCoroutineContext().isActive) {
-        withFrameNanos { }
-        if (pending != shown) shown = pending
-      }
-    } finally {
-      collector.cancel()
-    }
-  }
-  return shown
-}
-
 @Composable
 private fun ChatMessageList(
   sessionKey: String,
@@ -2114,6 +2084,7 @@ private fun ChatMessageList(
   questions: List<ChatQuestionPrompt>,
   streamingAssistantText: String?,
   streamingThinkingText: String?,
+  livePhaseCheckpoints: List<ChatLivePhaseCheckpoint> = emptyList(),
   onToolDetail: (ToolActivityDetail) -> Unit,
   healthOk: Boolean,
   gatewayOffline: Boolean,
@@ -2174,14 +2145,41 @@ private fun ChatMessageList(
       )
     )
   }
+  val latestUserMessageIndex = messages.indexOfLast { it.role.trim().equals("user", ignoreCase = true) }
+  val latestAssistantMessageIndex =
+    messages.indexOfLast { message ->
+      message.role.trim().equals("assistant", ignoreCase = true) &&
+        message.content.any { part -> part.type == "text" && !part.text.isNullOrBlank() }
+    }
+  val awaitingAnswer =
+    latestUserMessageIndex >= 0 && latestAssistantMessageIndex <= latestUserMessageIndex
+  val workingSubagents = subagentActivities.values.any { it.isWorking }
+  var turnWorking by remember(sessionKey) { mutableStateOf(false) }
+  LaunchedEffect(awaitingAnswer, activeRunCount, workingSubagents) {
+    if (!awaitingAnswer) {
+      turnWorking = false
+      return@LaunchedEffect
+    }
+    if (activeRunCount > 0 || workingSubagents) {
+      turnWorking = true
+      return@LaunchedEffect
+    }
+    if (!turnWorking) return@LaunchedEffect
+    // The main run can yield to a subagent before the final answer lands. Keep
+    // one working row and one clock across that gap, with a bounded fallback.
+    delay(CHAT_TURN_WORKING_GRACE_MS)
+    if (awaitingAnswer && activeRunCount == 0 && !workingSubagents) turnWorking = false
+  }
   val baseTimeline =
-    remember(messages, activeRunCount, pendingToolCalls, subagentActivities, questions, streamingAssistantText, streamingThinkingText, outboxItems, recoveryOutboxItems) {
+    remember(messages, activeRunCount, pendingToolCalls, subagentActivities, questions, streamingAssistantText, streamingThinkingText, livePhaseCheckpoints, turnWorking, outboxItems, recoveryOutboxItems) {
       buildChatTimeline(
         messages = messages,
         pendingRunCount = activeRunCount,
         pendingToolCalls = pendingToolCalls,
         streamingAssistantText = streamingAssistantText,
         streamingThinkingText = streamingThinkingText,
+        livePhaseCheckpoints = livePhaseCheckpoints,
+        turnWorking = turnWorking,
         subagentActivities = subagentActivities,
         outboxItems = outboxItems,
         recoveryOutboxItems = recoveryOutboxItems,
@@ -2189,12 +2187,16 @@ private fun ChatMessageList(
       )
     }
   val context = LocalContext.current
-  val indicatorVisible = activeRunCount > 0
+  val indicatorVisible = activeRunCount > 0 || turnWorking
   val workingRunTracker = remember(sessionKey) { ChatWorkingRunTracker(sessionKey) }
+  // One clock per user turn: a main run yielding to a subagent must not restart
+  // the elapsed timer in the middle of the same agent loop.
+  val workingClockKey =
+    baseTimeline.latestUserMessageId?.let { "turn:$it" } ?: activeRunClockKey
   val workingRun =
     workingRunTracker.resolve(
       indicatorVisible = indicatorVisible,
-      clockKey = activeRunClockKey,
+      clockKey = workingClockKey,
       authoritativeRunId = activeRunId,
       nowElapsedMs = SystemClock.elapsedRealtime(),
       outputTokens = activeRunOutputTokens,
@@ -2230,29 +2232,24 @@ private fun ChatMessageList(
   // Which folded step groups the user has opened. Keyed by the fold's own key,
   // so it survives recomposition but resets when the session changes.
   val expandedSteps = remember(sessionKey) { mutableStateMapOf<String, Boolean>() }
-  // The answer arrives as one chunk, so the typewriter reveal lives here (per
-  // session) instead of inside a timeline row that may be replaced any frame.
-  val answerTypewriter = rememberChatAnswerTypewriter(sessionKey)
-  // "This answer just arrived" cannot be decided from the gateway timestamp
-  // alone: a long reasoning turn stamps the message when the turn starts, so by
-  // the time the body lands the timestamp is older than the freshness window and
-  // the reveal is silently skipped — the body then pops in as one block. Seeing
-  // a live body in this composition is the reliable handoff signal.
-  var liveAnswerObserved by remember(sessionKey) { mutableStateOf(false) }
-  LaunchedEffect(streamingAssistantText) {
-    if (!streamingAssistantText.isNullOrBlank()) liveAnswerObserved = true
-  }
-  val answerArrivedLive =
-    liveAnswerObserved &&
-      timeline.items.any {
-        it is ChatTimelineItem.Message && it.message.role.equals("assistant", ignoreCase = true)
-      }
-  val latestAssistantIndex =
-    timeline.items.indexOfFirst { item ->
-      item is ChatTimelineItem.Message &&
-        item.message.role.trim().equals("assistant", ignoreCase = true) &&
-        item.message.content.any { part -> part.type == "text" && !part.text.isNullOrBlank() }
+  val latestAssistantId =
+    timeline.items.firstNotNullOfOrNull { item ->
+      val message = (item as? ChatTimelineItem.Message)?.message ?: return@firstNotNullOfOrNull null
+      message
+        .takeIf { candidate ->
+          candidate.role.trim().equals("assistant", ignoreCase = true) &&
+            candidate.content.any { part -> part.type == "text" && !part.text.isNullOrBlank() }
+        }?.id
     }
+  // The final answer can land only as a persisted message (e.g. an agent loop
+  // that never streams a body). Keep the last live text so the handoff can tell
+  // an unseen answer from one the live row already showed.
+  var lastLiveAnswerText by remember(sessionKey) { mutableStateOf("") }
+  LaunchedEffect(streamingAssistantText) {
+    if (!streamingAssistantText.isNullOrBlank()) lastLiveAnswerText = streamingAssistantText
+  }
+  val persistedRevealTracker = remember(sessionKey) { PersistedRevealTracker() }
+  persistedRevealTracker.observeActiveRun(activeRunCount)
   val readerScroll =
     rememberChatReaderScrollController(
       sessionKey = sessionKey,
@@ -2403,14 +2400,6 @@ private fun ChatMessageList(
                 ChatReaderItem(revealKey) {
                   when (item) {
                     is ChatTimelineItem.Message -> {
-                      // reverseLayout puts the newest row at index 0. The typewriter is
-                      // always handed to the latest assistant bubble so the reveal
-                      // continues seamlessly across the live->persisted handoff; only an
-                      // answer that just arrived animates - history never replays.
-                      val isLatestAssistant = index == latestAssistantIndex
-                      val typingAnswer =
-                        isLatestAssistant &&
-                          (chatAnswerIsFresh(item.message.timestampMs) || answerArrivedLive)
                       // Selection keys are server-side transcript ids (entryId):
                       // the create endpoint has never heard of the client-local
                       // ChatMessage.id, and rows without an entryId cannot be shared.
@@ -2446,9 +2435,25 @@ private fun ChatMessageList(
                         onToggle = { shareEntryId?.let(onToggleShareSelection) },
                         testTag = "chat-share-select:${item.message.id}",
                       ) {
+                        val messageRevealText =
+                          item.message.content
+                            .lastOrNull { part -> part.type == "text" && !part.text.isNullOrBlank() }
+                            ?.text
+                            .orEmpty()
+                        // An answer that only landed as a persisted row (never streamed)
+                        // gets the same short blur entrance; a streamed handoff stays
+                        // untouched so no shown text replays.
+                        val persistedEntrance =
+                          item.message.id == latestAssistantId &&
+                            persistedRevealTracker.shouldAnimateEntrance(
+                              id = item.message.id,
+                              activeRunCount = activeRunCount,
+                              lastLiveText = lastLiveAnswerText,
+                              text = messageRevealText,
+                            )
                         ChatBubble(
-                          typewriter = answerTypewriter.takeIf { isLatestAssistant },
-                          typewriterAnimate = typingAnswer,
+                          blockRevealKey = if (persistedEntrance) "message:${item.message.id}" else null,
+                          blockRevealAnimate = persistedEntrance,
                           messageId = item.message.id,
                           entryId = item.message.entryId,
                           role = item.message.role,
@@ -2562,12 +2567,14 @@ private fun ChatMessageList(
 
                     is ChatTimelineItem.StreamingAssistant -> {
                       ChatBubble(
-                        typewriter = answerTypewriter,
-                        typewriterAnimate = true,
+                        blockRevealKey = item.key,
+                        blockRevealAnimate = activeRunCount > 0 && item.liveTail,
                         messageId = null,
                         entryId = null,
                         role = "assistant",
-                        live = true,
+                        // Frozen phase segments are already complete; only the
+                        // current tail keeps the live caption and streaming parse.
+                        live = item.liveTail,
                         content = listOf(ChatMessageContent(text = item.text)),
                         timestampMs = null,
                         onQuoteMessage = onQuoteMessage,
@@ -2651,6 +2658,43 @@ private fun ChatMessageList(
   }
 }
 
+/** How long a turn stays visibly working while the main run yields to a subagent. */
+private const val CHAT_TURN_WORKING_GRACE_MS = 45_000L
+
+/**
+ * Decides whether a newly persisted assistant message gets a one-shot blur
+ * entrance. Seeded history never animates; only a message that lands after a
+ * run this screen watched settles earns it, and only when the live row did not
+ * already show that body — a streamed handoff must never replay shown text.
+ */
+private class PersistedRevealTracker {
+  private var hadActiveRun = false
+  private val seen = HashSet<String>()
+  private var animatingId: String? = null
+
+  fun observeActiveRun(activeRunCount: Int) {
+    if (activeRunCount > 0) hadActiveRun = true
+  }
+
+  fun shouldAnimateEntrance(
+    id: String,
+    activeRunCount: Int,
+    lastLiveText: String,
+    text: String,
+  ): Boolean {
+    if (activeRunCount > 0) hadActiveRun = true
+    // The terminal/history message can land while the run is still settling;
+    // do not require activeRunCount == 0 or that final block never animates.
+    if (seen.add(id) && hadActiveRun && text.isNotBlank()) {
+      val shownLive =
+        lastLiveText.isNotEmpty() &&
+          (lastLiveText.contains(text) || text.startsWith(lastLiveText))
+      if (!shownLive) animatingId = id
+    }
+    return id == animatingId
+  }
+}
+
 internal data class ChatWorkingRun(
   val clockKey: String,
   val observedAtElapsedMs: Long,
@@ -2670,10 +2714,9 @@ internal class ChatWorkingRunTracker(
     nowElapsedMs: Long,
     outputTokens: Long?,
   ): ChatWorkingRun? {
-    if (!indicatorVisible) {
-      current = null
-      return null
-    }
+    // Retain the clock while the indicator is briefly hidden between the main
+    // run and a subagent answer; a same-turn reappearance must not reset to 1s.
+    if (!indicatorVisible) return null
     val resolvedClockKey = clockKey ?: "$sessionKey:active"
     val previous = current
     if (previous == null || previous.clockKey != resolvedClockKey) {
@@ -2870,8 +2913,9 @@ internal fun ChatBubble(
   workDurationMs: Long? = null,
   onShowThinking: (String) -> Unit = {},
   disclosure: @Composable () -> Unit = {},
-  typewriter: ChatAnswerTypewriter? = null,
-  typewriterAnimate: Boolean = false,
+  /** Keeps the block blur wrappers mounted for the live tail and frozen phases. */
+  blockRevealKey: String? = null,
+  blockRevealAnimate: Boolean = false,
 ) {
   val normalizedRole = role.trim().lowercase(Locale.US)
   val isUser = normalizedRole == "user"
@@ -2938,12 +2982,9 @@ internal fun ChatBubble(
     chatMessageDisplayText(renderedContent)
       .ifBlank { messageText }
       .trim()
-  // The newest answer types itself out after the gateway row lands; keep the menu out of the
-  // way while either the live row or the reveal still owns the text.
-  val typingText = renderedContent.lastOrNull { it.type == "text" }?.text.orEmpty()
-  val outputActive =
-    live ||
-      (typewriter != null && typewriterAnimate && typewriter.isRevealing(typingText))
+  // Live rows (including frozen phases, which have no message id yet) own their
+  // text until history settles; persisted rows never animate.
+  val outputActive = live || messageId == null
   val collapsibleUserText =
     shouldUseUserMessageDisclosure(isUser, renderedContent) && !textSelectionActive
   var userMessageExpanded by rememberSaveable(messageId, messageText) { mutableStateOf(false) }
@@ -3045,10 +3086,7 @@ internal fun ChatBubble(
                   onExpandedChange = { userMessageExpanded = it },
                 )
               }
-              // Only the trailing text block of a freshly arrived answer types itself out.
-              val typewriterPartIndex =
-                if (typewriter == null) -1 else renderedContent.indexOfLast { part -> part.type == "text" }
-              renderedContent.forEachIndexed { partIndex, part ->
+              renderedContent.forEach { part ->
                 when {
                   part.type == "thinking" -> {
                     ChatThinkingBlock(
@@ -3059,16 +3097,13 @@ internal fun ChatBubble(
                   }
 
                   part.type == "text" && !collapsibleUserText -> {
-                    val rawText = part.text.orEmpty()
-                    val typing = partIndex == typewriterPartIndex
-                    if (typing && typewriterAnimate) {
-                      LaunchedEffect(rawText, typewriterAnimate) { typewriter?.run(rawText, typewriterAnimate) }
-                    }
                     ChatText(
-                      text = if (typing && typewriterAnimate) checkNotNull(typewriter).visible(rawText, typewriterAnimate) else rawText,
+                      text = part.text.orEmpty(),
                       textColor = ClawTheme.colors.text,
                       isStreaming = live,
                       centered = isUser,
+                      blockRevealKey = blockRevealKey,
+                      blockRevealAnimate = blockRevealAnimate,
                     )
                   }
 
@@ -3316,6 +3351,8 @@ private fun ChatText(
   textColor: Color,
   isStreaming: Boolean,
   centered: Boolean = false,
+  blockRevealKey: String? = null,
+  blockRevealAnimate: Boolean = false,
 ) {
   ChatMarkdown(
     text = text,
@@ -3323,6 +3360,8 @@ private fun ChatText(
     isStreaming = isStreaming,
     bodyStyle = ClawTheme.type.body.copy(fontWeight = FontWeight.Normal),
     contentAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+    blockRevealKey = blockRevealKey,
+    blockRevealAnimate = blockRevealAnimate,
   )
 }
 

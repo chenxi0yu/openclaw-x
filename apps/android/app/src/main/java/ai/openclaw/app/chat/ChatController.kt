@@ -555,6 +555,14 @@ class ChatController internal constructor(
   val streamingThinkingText: StateFlow<String?> = _streamingThinkingText.asStateFlow()
   private var streamingThinkingOwner: ChatRunOwner? = null
 
+  // Tool starts split the cumulative live text/thinking buffers into ordered
+  // phases. The transcript is built from message boundaries, so without these
+  // offsets the single merged live buffer renders pre-tool prose below the tool
+  // and then jumps above it when history lands.
+  private val _livePhaseCheckpoints = MutableStateFlow<List<ChatLivePhaseCheckpoint>>(emptyList())
+  val livePhaseCheckpoints: StateFlow<List<ChatLivePhaseCheckpoint>> = _livePhaseCheckpoints.asStateFlow()
+  private var livePhaseOwner: ChatRunOwner? = null
+
   // Aggregate glanceable phase of the locally tracked run for live notifications.
   // Mutated only under gatewayScopeApplyLock; [runActivityPhaseRunId] attributes
   // the phase so another client's terminal cannot retire our run's activity.
@@ -5032,6 +5040,11 @@ class ChatController internal constructor(
                 }
                 if (reconcileRunState) {
                   reconciliationRunIds.forEach { runId ->
+                    // Gateway transcripts can trail their terminal event. Retiring
+                    // the live answer before this snapshot owns it blanks the whole
+                    // chain for a frame and yanks the reader; keep it mounted until
+                    // the reply (or the no-reply outcome) is proven by history.
+                    if (unresolvedRepliesByRunId.containsKey(runId)) return@forEach
                     if (terminalHistoryPendingRunIds.remove(runId)) {
                       clearLiveRunUi(runId)
                     }
@@ -6714,20 +6727,21 @@ class ChatController internal constructor(
         "delta" -> {
           // Only show streaming text for runs we initiated in this controller.
           if (!isPending) return
-          // Current gateways expose either a cumulative streamText snapshot,
-          // deltaText chunks, or the older assistant message shape. Prefer the
-          // snapshot when present so a packet containing both cannot duplicate it.
+          // Every current gateway delta carries the merged cumulative message.
+          // Treat it as the source of truth so a dropped incremental frame
+          // self-heals on the next snapshot instead of leaving a hole until the
+          // final transcript. `deltaText` remains only as a legacy fallback.
           val streamText = payload["streamText"].asStringOrNull()
           val deltaText = payload["deltaText"].asStringOrNull()
           val replace = payload["replace"].asBooleanOrNull() == true
-          val messageText = parseAssistantDeltaText(payload)
+          val messageText = parseAssistantMessageText(payload)
+          val snapshotText = streamText ?: messageText
           when {
-            streamText != null -> updateStreamingAssistantText(runId, streamText)
+            snapshotText != null -> updateStreamingAssistantText(runId, snapshotText)
             replace && deltaText != null -> updateStreamingAssistantText(runId, deltaText)
             !deltaText.isNullOrEmpty() -> {
               appendStreamingAssistantDelta(runId, deltaText)
             }
-            messageText != null -> updateStreamingAssistantText(runId, messageText)
           }
           val thinking = parseAssistantDeltaThinking(payload)
           if (!thinking.isNullOrEmpty()) {
@@ -6767,6 +6781,21 @@ class ChatController internal constructor(
             runId = runId,
             owner = currentChatComposerRoutingOwner(),
           )
+          // The terminal message is the complete merged text. Applying it
+          // before the history wait closes any gap left by a dropped delta so
+          // the live row never shows a truncated last frame.
+          val finalOwner = runId?.let(::liveRunOwner)
+          if (
+            state == "final" &&
+            finalOwner != null &&
+            (streamingAssistantOwner == null || streamingAssistantOwner == finalOwner)
+          ) {
+            val finalText = parseAssistantMessageText(payload)?.takeIf(String::isNotEmpty)
+            val currentText = _streamingAssistantText.value
+            if (finalText != null && (currentText == null || finalText.length >= currentText.length)) {
+              updateStreamingAssistantText(runId, finalText)
+            }
+          }
           if (wasTimedOut) {
             val hasNewerRun =
               synchronized(pendingRuns) { pendingRuns.isNotEmpty() } || unresolvedRepliesByRunId.isNotEmpty()
@@ -7192,19 +7221,9 @@ class ChatController internal constructor(
         )
       }
 
-      "assistant" -> {
-        val text = data?.get("text")?.asStringOrNull()
-        val delta = data?.get("delta")?.asStringOrNull()
-        val replace = data?.get("replace").asBooleanOrNull() == true
-        when {
-          replace && text != null -> updateStreamingAssistantText(runId, text)
-          replace && delta != null -> updateStreamingAssistantText(runId, delta)
-          !text.isNullOrEmpty() -> {
-            updateStreamingAssistantText(runId, text)
-          }
-          !delta.isNullOrEmpty() -> appendStreamingAssistantDelta(runId, delta)
-        }
-      }
+      // Assistant text is owned by the projected chat stream. Raw agent
+      // assistant events carry only the current item's text and would overwrite
+      // the merged buffer on every tool turn.
 
       "tool" -> {
         val phase = data?.get("phase")?.asStringOrNull()
@@ -7221,6 +7240,7 @@ class ChatController internal constructor(
           val owner = liveRunOwner(runId) ?: return
           when (phase) {
             "start" -> {
+              recordLivePhaseCheckpoint(owner, toolCallId, ts)
               val existing = pendingToolCallsById[toolCallId]?.takeIf { it.owner == owner }?.call
               pendingToolCallsById[toolCallId] =
                 OwnedPendingToolCall(
@@ -7291,6 +7311,7 @@ class ChatController internal constructor(
           val owner = liveRunOwner(runId) ?: return
           when (phase) {
             "start", "update", "end" -> {
+              if (phase == "start") recordLivePhaseCheckpoint(owner, toolCallId, ts)
               val existing = pendingToolCallsById[toolCallId]?.takeIf { it.owner == owner }?.call
               val finished = phase == "end" || status == "completed" || status == "failed"
               pendingToolCallsById[toolCallId] =
@@ -7400,7 +7421,7 @@ class ChatController internal constructor(
     if (payload["state"].asStringOrNull() != "final") return
     val normalizedRunId = runId?.trim()?.takeIf(String::isNotEmpty) ?: return
     val verifiedOwner = owner?.takeIf { it.routingVerified } ?: return
-    val text = parseAssistantDeltaText(payload)?.trim()?.takeIf(String::isNotEmpty) ?: return
+    val text = parseAssistantMessageText(payload)?.trim()?.takeIf(String::isNotEmpty) ?: return
     runCatching { onAssistantReplyFinalized(verifiedOwner, normalizedRunId, text) }
     val phaseRunId = runActivityPhaseRunId
     if (_runActivityPhase.value.let { it != null && it != ChatRunActivityPhase.Completed } &&
@@ -7410,24 +7431,24 @@ class ChatController internal constructor(
     }
   }
 
-  private fun parseAssistantDeltaText(payload: JsonObject): String? {
+  private fun parseAssistantMessageText(payload: JsonObject): String? {
     val message = payload["message"].asObjectOrNull() ?: return null
     if (message["role"].asStringOrNull() != "assistant") return null
     val directText = message["content"].asStringOrNull()?.takeIf(String::isNotEmpty)
     if (directText != null) return directText
     val content = message["content"].asArrayOrNull() ?: return null
-    for (item in content) {
-      val obj = item.asObjectOrNull() ?: continue
-      if (obj["type"].asStringOrNull() != "text") continue
-      val text = obj["text"].asStringOrNull()
-      if (!text.isNullOrEmpty()) {
-        return text
+    // A final display message can carry several text parts around tool blocks.
+    // Returning only the first part truncated the live answer to its preamble.
+    val parts =
+      content.mapNotNull { item ->
+        val obj = item.asObjectOrNull() ?: return@mapNotNull null
+        if (obj["type"].asStringOrNull() != "text") return@mapNotNull null
+        obj["text"].asStringOrNull()?.takeIf(String::isNotEmpty)
       }
-    }
-    return null
+    return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
   }
 
-  /** Mirrors [parseAssistantDeltaText] for reasoning blocks inside chat deltas. */
+  /** Mirrors [parseAssistantMessageText] for reasoning blocks inside chat deltas. */
   private fun parseAssistantDeltaThinking(payload: JsonObject): String? {
     val message = payload["message"].asObjectOrNull() ?: return null
     if (message["role"].asStringOrNull() != "assistant") return null
@@ -7571,7 +7592,14 @@ class ChatController internal constructor(
     text: String,
   ) {
     synchronized(gatewayScopeApplyLock) {
-      streamingAssistantOwner = liveRunOwner(runId)
+      val owner = liveRunOwner(runId)
+      val previous = _streamingAssistantText.value
+      // A new owner or a rewritten buffer invalidates every phase snapshot. A
+      // prefix-growing snapshot keeps them, which is the normal stream case.
+      if (owner != streamingAssistantOwner || (previous != null && !text.startsWith(previous))) {
+        clearLivePhaseCheckpoints()
+      }
+      streamingAssistantOwner = owner
       _streamingAssistantText.value = text
       setRunActivityPhase(ChatRunActivityPhase.Generating, runId)
     }
@@ -7587,11 +7615,40 @@ class ChatController internal constructor(
     delta: String,
   ) {
     synchronized(gatewayScopeApplyLock) {
-      streamingAssistantOwner = liveRunOwner(runId)
+      val owner = liveRunOwner(runId)
+      if (owner != streamingAssistantOwner) clearLivePhaseCheckpoints()
+      streamingAssistantOwner = owner
       val next = _streamingAssistantText.value.orEmpty() + delta
       _streamingAssistantText.value = next
       setRunActivityPhase(ChatRunActivityPhase.Generating, runId)
     }
+  }
+
+  /**
+   * Splits the live transcript at a tool boundary. Called on tool start while
+   * the assistant/thinking buffers still hold only the preceding prose.
+   */
+  private fun recordLivePhaseCheckpoint(
+    owner: ChatRunOwner,
+    toolCallId: String,
+    startedAtMs: Long,
+  ) {
+    if (livePhaseOwner != null && livePhaseOwner != owner) clearLivePhaseCheckpoints()
+    if (_livePhaseCheckpoints.value.any { it.toolCallId == toolCallId }) return
+    livePhaseOwner = owner
+    _livePhaseCheckpoints.value =
+      _livePhaseCheckpoints.value +
+        ChatLivePhaseCheckpoint(
+          toolCallId = toolCallId,
+          textSnapshot = _streamingAssistantText.value.orEmpty(),
+          thinkingSnapshot = _streamingThinkingText.value.orEmpty(),
+          startedAtMs = startedAtMs,
+        )
+  }
+
+  private fun clearLivePhaseCheckpoints() {
+    if (_livePhaseCheckpoints.value.isNotEmpty()) _livePhaseCheckpoints.value = emptyList()
+    livePhaseOwner = null
   }
 
   /**
@@ -7624,13 +7681,18 @@ class ChatController internal constructor(
     synchronized(gatewayScopeApplyLock) {
       val retiringOwner = if (runId != null && owner != null) ChatRunOwner(owner, runId) else null
       if (runId != null && retiringOwner == null) return
-      if (runId == null || streamingAssistantOwner == retiringOwner) {
+      val clearedAssistant = runId == null || streamingAssistantOwner == retiringOwner
+      val clearedThinking = runId == null || streamingThinkingOwner == retiringOwner
+      if (clearedAssistant) {
         streamingAssistantOwner = null
         _streamingAssistantText.value = null
       }
-      if (runId == null || streamingThinkingOwner == retiringOwner) {
+      if (clearedThinking) {
         streamingThinkingOwner = null
         _streamingThinkingText.value = null
+      }
+      if (clearedAssistant || clearedThinking || livePhaseOwner == retiringOwner) {
+        clearLivePhaseCheckpoints()
       }
       if (runId == null) {
         pendingToolCallsById.clear()
@@ -7879,6 +7941,7 @@ class ChatController internal constructor(
         unresolvedRepliesByRunId.clear()
         timedOutRunIds.clear()
         terminalWithoutReplyRunIds.clear()
+        terminalHistoryPendingRunIds.clear()
         unknownOutcomeRunIds.clear()
       }
       synchronized(pendingRuns) {
@@ -8063,6 +8126,10 @@ class ChatController internal constructor(
         unresolvedRunIds.forEach(::removeOptimisticMessage)
         unresolvedRunIds.forEach(unresolvedRepliesByRunId::remove)
         unresolvedRunIds.forEach(terminalWithoutReplyRunIds::remove)
+        // No persisted owner will arrive; release the live row this reconcile kept.
+        unresolvedRunIds.forEach { runId ->
+          if (terminalHistoryPendingRunIds.remove(runId)) clearLiveRunUi(runId)
+        }
         updateLocalizedErrorText(nativeText("Timed out confirming the sent message; refresh to check delivery."))
         // Ownership expired without proof; keep the journaled copies visible for manual review.
         for (unresolvedRunId in unresolvedRunIds) {

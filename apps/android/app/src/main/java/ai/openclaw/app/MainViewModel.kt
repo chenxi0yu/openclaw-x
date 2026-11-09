@@ -738,6 +738,8 @@ class MainViewModel private constructor(
     runtimeState(initial = emptySet()) { it.chatPendingSessionSettingsKeys }
   val chatStreamingAssistantText: StateFlow<String?> = runtimeState(initial = null) { it.chatStreamingAssistantText }
   val chatStreamingThinkingText: StateFlow<String?> = runtimeState(initial = null) { it.chatStreamingThinkingText }
+  val chatLivePhaseCheckpoints: StateFlow<List<ai.openclaw.app.chat.ChatLivePhaseCheckpoint>> =
+    runtimeState(initial = emptyList()) { it.chatLivePhaseCheckpoints }
   val chatPendingToolCalls: StateFlow<List<ChatPendingToolCall>> = runtimeState(initial = emptyList()) { it.chatPendingToolCalls }
   val chatSubagentActivities: StateFlow<Map<String, ai.openclaw.app.chat.ChatSubagentActivity>> =
     runtimeState(initial = emptyMap()) { it.chatSubagentActivities }

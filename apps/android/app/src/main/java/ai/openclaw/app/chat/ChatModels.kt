@@ -222,6 +222,20 @@ data class ChatPendingToolCall(
   val done: Boolean = false,
 )
 
+/**
+ * Snapshots both live buffers at the moment a tool started. The live
+ * transcript diffs consecutive snapshots into phases so the pre-tool prose
+ * stays above the tool it preceded while the run is still streaming. Storing
+ * snapshots (not lengths) also survives a provider replacing the thinking
+ * buffer with a new item.
+ */
+data class ChatLivePhaseCheckpoint(
+  val toolCallId: String,
+  val textSnapshot: String,
+  val thinkingSnapshot: String,
+  val startedAtMs: Long,
+)
+
 data class ChatDiffStat(
   val added: Int,
   val removed: Int,

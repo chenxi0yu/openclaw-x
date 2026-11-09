@@ -1,5 +1,6 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.chat.ChatLivePhaseCheckpoint
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatOutboxItem
@@ -45,10 +46,16 @@ internal sealed class ChatTimelineItem {  data class Message(
 
   data class StreamingAssistant(
     val text: String,
+    /** Distinguishes the live phase segments that share one run. */
+    val key: String = "stream",
+    /** True only for the segment still receiving text; frozen phases are static. */
+    val liveTail: Boolean = true,
   ) : ChatTimelineItem()
 
   data class PendingTools(
     val toolCalls: List<ChatPendingToolCall>,
+    /** Distinguishes one live phase's tool row from the others. */
+    val key: String = "tools",
   ) : ChatTimelineItem()
 
   data class CompletedTools(
@@ -132,27 +139,12 @@ private fun transcriptToolCallIds(messages: List<ChatMessage>): Set<String> {
   return ids
 }
 
-/**
- * True once the transcript already persists this reasoning text, i.e. the live
- * buffer is no longer the only place it exists. Prefix matching covers the
- * normal case where the persisted copy is the same string, and the trailing
- * whitespace that arrives with streaming chunks.
- */
-private fun transcriptHasThinking(
-  messages: List<ChatMessage>,
-  live: String,
-): Boolean {
-  val needle = live.trim()
-  if (needle.isEmpty()) return false
-  messages.forEach { message ->
-    message.content.forEach { part ->
-      if (part.type != "thinking") return@forEach
-      val persisted = part.text?.trim().orEmpty()
-      if (persisted.isEmpty()) return@forEach
-      if (persisted.startsWith(needle) || needle.startsWith(persisted)) return true
-    }
-  }
-  return false
+/** Prefix overlap used to hide a persisted copy while its live row is mounted. */
+private fun thinkingTextsOverlap(left: String, right: String): Boolean {
+  val a = left.trim()
+  val b = right.trim()
+  if (a.isEmpty() || b.isEmpty()) return false
+  return a.startsWith(b) || b.startsWith(a)
 }
 
 internal data class ChatTimeline(
@@ -170,6 +162,9 @@ internal fun buildChatTimeline(
   pendingToolCalls: List<ChatPendingToolCall>,
   streamingAssistantText: String?,
   streamingThinkingText: String? = null,
+  livePhaseCheckpoints: List<ChatLivePhaseCheckpoint> = emptyList(),
+  /** A whole user turn is still awaiting its answer, including subagent gaps. */
+  turnWorking: Boolean = false,
   subagentActivities: Map<String, ChatSubagentActivity> = emptyMap(),
   outboxItems: List<ChatOutboxItem> = emptyList(),
   recoveryOutboxItems: List<ChatOutboxItem> = emptyList(),
@@ -205,15 +200,65 @@ internal fun buildChatTimeline(
     }
   val runningIds = livePendingToolCalls.filterNot { it.done }.mapTo(HashSet()) { it.toolCallId }
   val liveToolCalls = livePendingToolCalls.filterNot { it.toolCallId in settledToolCallIds }
-  // Same overlap for reasoning: the gateway persists a reasoning-only row the
-  // moment the reasoning stream starts, so the transcript already shows it as
-  // "思考完成" while it is still being written. Rendering the live buffer as
-  // well put the identical reasoning on screen twice — once as the persisted
-  // row and once as the streaming one. The live row is only for the window
-  // before the transcript catches up.
-  val liveThinking =
-    thinking?.takeIf { live -> !transcriptHasThinking(messages, live) }
   val visibleSubagents = visibleSubagentActivities(subagentActivities.values)
+  // Gateways that only emit the projected text (or runs without a tool) keep
+  // the legacy single live stack; ordered phases need at least one checkpoint.
+  val hasLivePhases = livePhaseCheckpoints.isNotEmpty()
+  val liveThinking = thinking
+  val livePhaseItems =
+    if (hasLivePhases) {
+      buildLivePhaseItems(
+        stream = stream,
+        thinking = thinking,
+        liveToolCalls = liveToolCalls,
+        settledToolCallIds = settledToolCallIds,
+        checkpoints = livePhaseCheckpoints,
+        pendingRunCount = pendingRunCount,
+        turnWorking = turnWorking,
+      )
+    } else {
+      emptyList()
+    }
+  val liveTurnActive =
+    pendingRunCount > 0 || turnWorking || stream != null || thinking != null || liveToolCalls.isNotEmpty()
+  val phaseToolIds =
+    livePhaseItems
+      .asSequence()
+      .filterIsInstance<ChatTimelineItem.PendingTools>()
+      .flatMap { it.toolCalls.asSequence() }
+      .mapTo(HashSet()) { it.toolCallId }
+  // While the run is live the live reasoning row is canonical. Hide a persisted
+  // copy from the same turn instead of hiding the live row: the old direction
+  // made the thinking jump from the live tail into the transcript mid-stream.
+  val liveThinkingTexts =
+    buildList {
+        if (hasLivePhases) {
+          livePhaseItems.filterIsInstance<ChatTimelineItem.Thinking>().forEach { add(it.text) }
+        }
+        liveThinking?.let(::add)
+      }
+      .map(String::trim)
+      .filter(String::isNotEmpty)
+      .distinct()
+  val transcriptItems = buildTranscriptTimeline(messages).asReversed()
+  val visibleTranscriptItems =
+    if (liveTurnActive && liveThinkingTexts.isNotEmpty()) {
+      val newestUserIndex =
+        transcriptItems.indexOfFirst { item ->
+          (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
+        }
+      if (newestUserIndex < 0) {
+        transcriptItems
+      } else {
+        transcriptItems.filterIndexed { index, item ->
+          val persistedThinking = (item as? ChatTimelineItem.Thinking)?.text ?: return@filterIndexed true
+          index >= newestUserIndex ||
+            liveThinkingTexts.none { live -> thinkingTextsOverlap(live, persistedThinking) }
+        }
+      }
+    } else {
+      transcriptItems
+    }
   val items =
     // reverseLayout: index 0 renders bottom-most; queued commands are the newest user input.
     foldFinishedChainSteps(
@@ -222,26 +267,55 @@ internal fun buildChatTimeline(
           outboxItems.asReversed().forEach { item -> add(ChatTimelineItem.OutboxCommand(item)) }
           recoveryOutboxItems.asReversed().forEach { item -> add(ChatTimelineItem.RecoveryOutboxCommand(item)) }
           if (recoveryOutboxItems.isNotEmpty()) add(ChatTimelineItem.OutboxRecoveryHeader(recoveryOutboxItems.size))
-          if (stream != null) add(ChatTimelineItem.StreamingAssistant(stream))
-          if (liveToolCalls.isNotEmpty()) add(ChatTimelineItem.PendingTools(liveToolCalls))
-          if (visibleSubagents.activities.isNotEmpty()) {
-            add(
-              ChatTimelineItem.SubagentActivity(
-                activities = visibleSubagents.activities,
-                moreWorkingCount = visibleSubagents.moreWorkingCount,
-              ),
-            )
+          if (hasLivePhases) {
+            addAll(livePhaseItems)
+            if (visibleSubagents.activities.isNotEmpty()) {
+              add(
+                ChatTimelineItem.SubagentActivity(
+                  activities = visibleSubagents.activities,
+                  moreWorkingCount = visibleSubagents.moreWorkingCount,
+                ),
+              )
+            }
+            val orphanToolCalls = liveToolCalls.filterNot { it.toolCallId in phaseToolIds }
+            if (orphanToolCalls.isNotEmpty()) {
+              add(ChatTimelineItem.PendingTools(orphanToolCalls, key = "tools:orphan"))
+            }
+          } else {
+            if (stream != null) add(ChatTimelineItem.StreamingAssistant(stream))
+            if (liveToolCalls.isNotEmpty()) add(ChatTimelineItem.PendingTools(liveToolCalls))
+            if (visibleSubagents.activities.isNotEmpty()) {
+              add(
+                ChatTimelineItem.SubagentActivity(
+                  activities = visibleSubagents.activities,
+                  moreWorkingCount = visibleSubagents.moreWorkingCount,
+                ),
+              )
+            }
+            // Keep an activity row during the gap between a finished reasoning row and
+            // the first answer chunk; otherwise a buffered provider looks frozen.
+            // Use the same keys the phase builder uses so the first tool
+            // checkpoint moves this row instead of remounting it.
+            if (liveThinking != null) {
+              add(
+                ChatTimelineItem.Thinking(
+                  text = liveThinking,
+                  streaming = true,
+                  key = "live-current",
+                ),
+              )
+            } else if ((pendingRunCount > 0 || turnWorking) && stream == null) {
+              add(ChatTimelineItem.Thinking(text = "", streaming = true, key = "live-waiting"))
+            }
           }
-          if (liveThinking != null || (pendingRunCount > 0 && thinking == null)) {
-            add(ChatTimelineItem.Thinking(text = liveThinking.orEmpty(), streaming = liveThinking != null))
-          }
-          addAll(buildTranscriptTimeline(messages).asReversed())
+          addAll(visibleTranscriptItems)
         }
         .map { item ->
           if (item !is ChatTimelineItem.CompletedTools || runningIds.isEmpty()) return@map item
           if (item.tools.none { it.toolCallId in runningIds }) return@map item
           item.copy(runningIds = runningIds)
         },
+      enabled = !liveTurnActive,
     )
   if (items.isEmpty()) {
     return ChatTimeline(
@@ -284,11 +358,115 @@ internal fun buildChatTimeline(
         visibleSubagents.moreWorkingCount,
         stream,
         thinking,
+        livePhaseCheckpoints,
+        turnWorking,
         outboxItems + recoveryOutboxItems,
         questions,
       ),
   )
 }
+
+private data class LivePhase(
+  val thinking: String,
+  val text: String,
+  val tool: ChatPendingToolCall?,
+  val index: Int,
+)
+
+/**
+ * Rebuilds the live turn as ordered phases. Tool starts snapshot both buffers,
+ * so consecutive snapshots diff back into the sequence the agent actually
+ * produced: thinking -> prose -> tool -> thinking -> answer.
+ * Items are newest-first because the transcript uses reverseLayout.
+ */
+private fun buildLivePhaseItems(
+  stream: String?,
+  thinking: String?,
+  liveToolCalls: List<ChatPendingToolCall>,
+  settledToolCallIds: Set<String>,
+  checkpoints: List<ChatLivePhaseCheckpoint>,
+  pendingRunCount: Int,
+  turnWorking: Boolean,
+): List<ChatTimelineItem> {
+  val fullText = stream.orEmpty()
+  val fullThinking = thinking.orEmpty()
+  val liveToolsById = liveToolCalls.associateBy { it.toolCallId }
+  val phases = mutableListOf<LivePhase>()
+  var previousText = ""
+  var previousThinking = ""
+  checkpoints.forEachIndexed { index, checkpoint ->
+    val phaseText = checkpoint.textSnapshot.removePrefixOrSelf(previousText).trimStart('\n')
+    val phaseThinking = checkpoint.thinkingSnapshot.removePrefixOrSelf(previousThinking).trimStart('\n')
+    val tool = liveToolsById[checkpoint.toolCallId]
+    // Keep the phase even while its tool row has not reached the pending list
+    // yet: the checkpoint and tool updates are separate state emissions, and
+    // skipping the phase in that window erased the pre-tool prose for a frame.
+    // A tool already persisted in the transcript is the opposite case: its
+    // phase text is durable elsewhere, so rendering the live copy would double it.
+    if (!(tool == null && checkpoint.toolCallId in settledToolCallIds)) {
+      phases += LivePhase(thinking = phaseThinking, text = phaseText, tool = tool, index = index)
+    }
+    previousText = checkpoint.textSnapshot
+    previousThinking = checkpoint.thinkingSnapshot
+  }
+  val currentText = fullText.removePrefixOrSelf(previousText).trimStart('\n')
+  val currentThinking = fullThinking.removePrefixOrSelf(previousThinking).trimStart('\n')
+  phases += LivePhase(thinking = currentThinking, text = currentText, tool = null, index = checkpoints.size)
+
+  val current = phases.last()
+  val currentThinkingVisible = current.thinking.takeIf { it.isNotBlank() }
+  val items = mutableListOf<ChatTimelineItem>()
+  if (current.text.isNotBlank()) {
+    items +=
+      ChatTimelineItem.StreamingAssistant(
+        text = current.text,
+        key = if (checkpoints.isEmpty()) "stream" else "stream:live:${checkpoints.size}",
+      )
+  }
+  if (currentThinkingVisible != null) {
+    items +=
+      ChatTimelineItem.Thinking(
+        text = currentThinkingVisible,
+        streaming = pendingRunCount > 0 && current.text.isBlank(),
+        key = if (checkpoints.isEmpty()) "live-current" else "live-thinking:${checkpoints.size}",
+      )
+  } else if ((pendingRunCount > 0 || turnWorking) && current.text.isBlank()) {
+    // No reasoning streamed yet (or the model is not thinking): keep the
+    // activity indicator below the last step while the run is still alive.
+    items += ChatTimelineItem.Thinking(text = "", streaming = true, key = "live-waiting")
+  }
+  phases.dropLast(1).asReversed().forEach { phase ->
+    phase.tool?.let {
+      items += ChatTimelineItem.PendingTools(listOf(it), key = "tools:${it.toolCallId}")
+    }
+    if (phase.text.isNotBlank()) {
+      // Reuse the key the segment had while it was the live tail, so freezing
+      // it above the tool moves the row instead of remounting its text.
+      items +=
+        ChatTimelineItem.StreamingAssistant(
+          text = phase.text,
+          key = if (phase.index == 0) "stream" else "stream:live:${phase.index}",
+          liveTail = false,
+        )
+    }
+    val thinkingText = phase.thinking.takeIf { it.isNotBlank() }
+    if (thinkingText != null) {
+      // Same key the row had while it was the live thinking buffer, so a tool
+      // start freezes it in place instead of remounting the chain row.
+      items +=
+        ChatTimelineItem.Thinking(
+          text = thinkingText,
+          streaming = false,
+          key = if (phase.index == 0) "live-current" else "live-thinking:${phase.index}",
+        )
+    }
+  }
+  return items
+}
+
+/** Snapshot diff: a replacement buffer is the whole new phase, not a suffix. */
+private fun String.removePrefixOrSelf(prefix: String): String =
+  if (prefix.isNotEmpty() && startsWith(prefix)) removePrefix(prefix) else this
 
 /** Chain rows long enough to earn a fold; shorter runs stay fully visible. */
 internal const val CHAT_STEP_FOLD_MIN = 3
@@ -328,7 +506,21 @@ private fun ChatTimelineItem.isAnswerProseRow(): Boolean =
  * folded: the scan only reaches above the newest answer row, which is why a
  * turn that is still thinking keeps showing its live row.
  */
-internal fun foldFinishedChainSteps(items: List<ChatTimelineItem>): List<ChatTimelineItem> {
+internal fun foldFinishedChainSteps(
+  items: List<ChatTimelineItem>,
+  enabled: Boolean = true,
+): List<ChatTimelineItem> {
+  // The live turn keeps every step visible so the reader can follow
+  // thinking -> tool -> thinking -> answer in order instead of watching the
+  // chain collapse the moment prose starts.
+  if (!enabled) return items
+  // Keep the newest turn's process whole. Folding it the moment its answer
+  // lands hides the thinking/tool sequence the reader just watched; older
+  // turns still collapse to keep deep history compact.
+  val newestUserIndex =
+    items.indexOfFirst { item ->
+      (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
+    }
   val folded = ArrayList<ChatTimelineItem>(items.size)
   var index = 0
   while (index < items.size) {
@@ -343,7 +535,8 @@ internal fun foldFinishedChainSteps(items: List<ChatTimelineItem>): List<ChatTim
     // reverseLayout renders higher indices further up, so the answer goes in
     // first and the fold rides above it.
     folded.add(item)
-    if (end - index - 1 >= CHAT_STEP_FOLD_MIN) {
+    val newestTurn = newestUserIndex < 0 || index < newestUserIndex
+    if (!newestTurn && end - index - 1 >= CHAT_STEP_FOLD_MIN) {
       val steps = items.subList(index + 1, end).reversed()
       folded.add(
         ChatTimelineItem.CollapsedSteps(
@@ -625,6 +818,8 @@ private fun latestContentVersion(
   moreWorkingCount: Int,
   stream: String?,
   thinking: String? = null,
+  livePhaseCheckpoints: List<ChatLivePhaseCheckpoint> = emptyList(),
+  turnWorking: Boolean = false,
   outboxItems: List<ChatOutboxItem> = emptyList(),
   questions: List<ChatQuestionPrompt> = emptyList(),
 ): String {
@@ -642,8 +837,19 @@ private fun latestContentVersion(
     append(latest?.turnBoundary ?: false)
     append(":thinking=")
     append(thinking?.hashCode() ?: 0)
+    append(":phases=")
+    livePhaseCheckpoints.forEach { checkpoint ->
+      append(checkpoint.toolCallId)
+      append(',')
+      append(checkpoint.textSnapshot.length)
+      append(',')
+      append(checkpoint.thinkingSnapshot.length)
+      append(';')
+    }
     append(":runs=")
     append(pendingRunCount)
+    append(":turnWorking=")
+    append(turnWorking)
     append(":tools=")
     pendingToolCalls.forEach { call ->
       append(call.toolCallId)
@@ -705,14 +911,14 @@ internal fun chatTimelineItemKey(item: ChatTimelineItem): String =
     is ChatTimelineItem.OutboxCommand -> "outbox:${item.item.id}"
     is ChatTimelineItem.RecoveryOutboxCommand -> "outbox-recovery:${item.item.id}"
     is ChatTimelineItem.OutboxRecoveryHeader -> "outbox-recovery-header"
-    is ChatTimelineItem.PendingTools -> "tools"
+    is ChatTimelineItem.PendingTools -> item.key
     is ChatTimelineItem.CompletedTools -> "completed-tools:${item.key}"
     is ChatTimelineItem.SubagentActivity -> "subagent-activity"
     is ChatTimelineItem.QuestionPrompt -> "question:${item.prompt.record.id}"
     is ChatTimelineItem.TurnRecapSummary -> "turn-recap"
     is ChatTimelineItem.SystemNotice -> item.key
     is ChatTimelineItem.SystemDivider -> item.key
-    is ChatTimelineItem.StreamingAssistant -> "stream"
+    is ChatTimelineItem.StreamingAssistant -> item.key
     is ChatTimelineItem.CollapsedSteps -> item.key
     is ChatTimelineItem.Thinking -> "thinking:${item.key ?: item.streaming}"
   }
