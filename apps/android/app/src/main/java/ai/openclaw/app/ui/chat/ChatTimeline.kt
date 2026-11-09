@@ -211,7 +211,6 @@ internal fun buildChatTimeline(
         stream = stream,
         thinking = thinking,
         liveToolCalls = liveToolCalls,
-        settledToolCallIds = settledToolCallIds,
         checkpoints = livePhaseCheckpoints,
         pendingRunCount = pendingRunCount,
         turnWorking = turnWorking,
@@ -383,7 +382,6 @@ private fun buildLivePhaseItems(
   stream: String?,
   thinking: String?,
   liveToolCalls: List<ChatPendingToolCall>,
-  settledToolCallIds: Set<String>,
   checkpoints: List<ChatLivePhaseCheckpoint>,
   pendingRunCount: Int,
   turnWorking: Boolean,
@@ -397,15 +395,17 @@ private fun buildLivePhaseItems(
   checkpoints.forEachIndexed { index, checkpoint ->
     val phaseText = checkpoint.textSnapshot.removePrefixOrSelf(previousText).trimStart('\n')
     val phaseThinking = checkpoint.thinkingSnapshot.removePrefixOrSelf(previousThinking).trimStart('\n')
-    val tool = liveToolsById[checkpoint.toolCallId]
-    // Keep the phase even while its tool row has not reached the pending list
-    // yet: the checkpoint and tool updates are separate state emissions, and
-    // skipping the phase in that window erased the pre-tool prose for a frame.
-    // A tool already persisted in the transcript is the opposite case: its
-    // phase text is durable elsewhere, so rendering the live copy would double it.
-    if (!(tool == null && checkpoint.toolCallId in settledToolCallIds)) {
-      phases += LivePhase(thinking = phaseThinking, text = phaseText, tool = tool, index = index)
-    }
+    // The tool row itself may already be owned by the transcript (a call is
+    // recorded as soon as it starts), and liveToolCalls filters those out. Keep
+    // the phase regardless: dropping it also dropped its reasoning and prose,
+    // which is what made the first "思考完成" vanish until the next one arrived.
+    phases +=
+      LivePhase(
+        thinking = phaseThinking,
+        text = phaseText,
+        tool = liveToolsById[checkpoint.toolCallId],
+        index = index,
+      )
     previousText = checkpoint.textSnapshot
     previousThinking = checkpoint.thinkingSnapshot
   }

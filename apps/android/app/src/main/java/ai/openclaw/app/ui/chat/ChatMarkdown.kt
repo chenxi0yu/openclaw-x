@@ -258,6 +258,7 @@ fun ChatMarkdown(
               ChatTextBlockReveal(
                 revealKey = "$revealPrefix:math",
                 animate = blockRevealAnimate && revealLastBlock,
+                contentChars = block.latex.length,
               ) {
                 ChatMathBlock(latex = block.latex, textColor = textColor)
               }
@@ -271,6 +272,7 @@ fun ChatMarkdown(
               ChatTextBlockReveal(
                 revealKey = "$revealPrefix:math-fallback",
                 animate = blockRevealAnimate && revealLastBlock,
+                contentChars = block.latex.length,
               ) {
                 ChatMathFallback(latex = block.latex)
               }
@@ -331,11 +333,42 @@ private fun RenderMarkdownBlocks(
       ChatTextBlockReveal(
         revealKey = revealKey,
         animate = revealAnimate && revealLastBlock && index == blocks.lastIndex,
+        contentChars = chatMarkdownRenderBlockChars(block),
       ) { content() }
     } else {
       content()
     }
   }
+}
+
+/**
+ * Entrance tiering is sized on the block's own text, not the whole answer:
+ * a paragraph fades with blur, a full table or long block only fades alpha.
+ * Node literals cover paragraphs, list items, code and table cells.
+ */
+private fun chatMarkdownRenderBlockChars(block: ChatMarkdownRenderBlock): Int =
+  when (block) {
+    is ChatMarkdownRenderBlock.CommonMark -> chatMarkdownNodeChars(block.node)
+    is ChatMarkdownRenderBlock.LiteralHtml -> block.source.length
+    is ChatMarkdownRenderBlock.Disclosure -> block.blocks.sumOf(::chatMarkdownRenderBlockChars)
+  }
+
+private fun chatMarkdownNodeChars(node: Node): Int {
+  var total =
+    when (node) {
+      is MarkdownTextNode -> node.literal.orEmpty().length
+      is Code -> node.literal.orEmpty().length
+      is HtmlBlock -> node.literal.orEmpty().length
+      is FencedCodeBlock -> node.literal.orEmpty().length
+      is IndentedCodeBlock -> node.literal.orEmpty().length
+      else -> 0
+    }
+  var child = node.firstChild
+  while (child != null) {
+    total += chatMarkdownNodeChars(child)
+    child = child.next
+  }
+  return total
 }
 
 @Composable
