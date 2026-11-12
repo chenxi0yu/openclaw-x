@@ -5833,6 +5833,11 @@ class NodeRuntime private constructor(
     chat.dissolveSessionGroup(group)
   }
 
+  /** Registers a still-empty group on the gateway so it is shared, not device-local. */
+  suspend fun registerChatSessionGroup(group: String) {
+    chat.registerSessionGroup(group)
+  }
+
   internal suspend fun deleteChatSession(
     key: String,
     ownerAgentId: String?,

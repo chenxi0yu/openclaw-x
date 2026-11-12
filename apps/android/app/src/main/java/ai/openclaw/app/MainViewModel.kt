@@ -1845,11 +1845,16 @@ class MainViewModel private constructor(
     }
   }
 
-  /** Remembers a custom session group locally so it renders as an empty section. */
+  /**
+   * Remembers a custom session group locally so it renders as an empty section,
+   * and registers it on the gateway so the group survives a reinstall and shows
+   * up in the Control UI before any thread joins it.
+   */
   fun addChatSessionGroup(name: String) {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return
     prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value + trimmed)
+    runtimeRef.value?.let { runtime -> viewModelScope.launch { runtime.registerChatSessionGroup(trimmed) } }
   }
 
   suspend fun renameChatSessionGroup(

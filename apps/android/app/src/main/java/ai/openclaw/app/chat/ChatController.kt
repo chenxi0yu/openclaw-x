@@ -58,7 +58,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
@@ -1534,46 +1536,62 @@ class ChatController internal constructor(
     }
   }
 
-  /** Renames a session group everywhere: every member session moves to the new category. */
+  /** Renames a session group everywhere: the gateway rewrites every member's category. */
   suspend fun renameSessionGroup(
     from: String,
     to: String,
   ) {
     val fromName = from.trim().takeIf { it.isNotEmpty() } ?: return
     val toName = to.trim().takeIf { it.isNotEmpty() } ?: return
-    patchSessionGroupMembers(group = fromName, category = toName)
+    if (fromName == toName) return
+    mutateSessionGroups(method = "sessions.groups.rename", name = fromName, to = toName)
   }
 
   /** Deletes a session group: member sessions are kept and move back to Ungrouped. */
   suspend fun dissolveSessionGroup(group: String) {
     val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return
-    patchSessionGroupMembers(group = groupName, category = null)
+    mutateSessionGroups(method = "sessions.groups.delete", name = groupName, to = null)
   }
 
-  private suspend fun patchSessionGroupMembers(
-    group: String,
-    category: String?,
+  /**
+   * Registers a group that has no members yet. `put` replaces the whole table, so
+   * the current names are read first — same order the Control UI uses.
+   */
+  suspend fun registerSessionGroup(group: String) {
+    val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return
+    try {
+      val existing = listSessionGroups()
+      if (existing.any { it.equals(groupName, ignoreCase = true) }) return
+      val params =
+        buildJsonObject {
+          put(
+            "names",
+            buildJsonArray {
+              existing.forEach { add(JsonPrimitive(it)) }
+              add(JsonPrimitive(groupName))
+            },
+          )
+        }
+      requestGateway("sessions.groups.put", params.toString())
+    } catch (err: CancellationException) {
+      throw err
+    } catch (err: Throwable) {
+      updateErrorText(err.message)
+    }
+  }
+
+  private suspend fun mutateSessionGroups(
+    method: String,
+    name: String,
+    to: String?,
   ) {
     try {
-      val ownerAgentId = resolveAgentIdForSessionKey(_sessionKey.value) ?: return
-      var firstError: Throwable? = null
-      for (member in listSessionGroupMembers(group, ownerAgentId)) {
-        try {
-          val params =
-            buildJsonObject {
-              put("key", JsonPrimitive(member.key))
-              put("agentId", JsonPrimitive(ownerAgentId))
-              put("category", category?.let(::JsonPrimitive) ?: JsonNull)
-            }
-          requestGateway("sessions.patch", params.toString())
-        } catch (err: CancellationException) {
-          throw err
-        } catch (err: Throwable) {
-          // Best-effort: one failed member patch must not strand the rest of the group.
-          if (firstError == null) firstError = err
+      val params =
+        buildJsonObject {
+          put("name", JsonPrimitive(name))
+          to?.let { put("to", JsonPrimitive(it)) }
         }
-      }
-      firstError?.let { updateErrorText(it.message) }
+      requestGateway(method, params.toString())
       fetchSessionsForCurrentWindow()
     } catch (err: CancellationException) {
       throw err
@@ -1582,32 +1600,20 @@ class ChatController internal constructor(
     }
   }
 
-  /**
-   * Enumerates every session assigned to the group. The UI session list is windowed
-   * (limited, archived either-or), so group mutations must not derive membership from
-   * it. An absent limit is capped at 100 rows server-side, so both queries send an
-   * explicit high bound; sessions.list filters archived rows either-or, hence two calls.
-   */
-  private suspend fun listSessionGroupMembers(
-    group: String,
-    ownerAgentId: String,
-  ): List<ChatSessionEntry> {
-    val members = LinkedHashMap<String, ChatSessionEntry>()
-    for (archived in listOf(false, true)) {
-      val params =
-        buildJsonObject {
-          put("includeGlobal", JsonPrimitive(true))
-          put("includeUnknown", JsonPrimitive(false))
-          put("agentId", JsonPrimitive(ownerAgentId))
-          put("limit", JsonPrimitive(GROUP_MEMBER_FETCH_LIMIT))
-          if (archived) put("archived", JsonPrimitive(true))
-        }
-      val rows = parseSessions(requestGateway("sessions.list", params.toString())).sessions
-      for (row in rows) {
-        if (row.category?.trim() == group && !members.containsKey(row.key)) members[row.key] = row
-      }
-    }
-    return members.values.toList()
+  /** Names known to the gateway, including groups that hold no sessions. */
+  private suspend fun listSessionGroups(): List<String> {
+    val result = requestGateway("sessions.groups.list", "{}")
+    val groups =
+      runCatching {
+        Json.parseToJsonElement(result)
+          .jsonObject["groups"]
+          ?.jsonArray
+          .orEmpty()
+          .mapNotNull { element ->
+            element.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+          }
+      }.getOrDefault(emptyList())
+    return groups
   }
 
   internal suspend fun deleteSession(
@@ -8944,8 +8950,6 @@ private enum class ChatMetadataLoadState {
   Loaded,
 }
 
-// Group mutations enumerate whole stores; far past any realistic session count.
-private const val GROUP_MEMBER_FETCH_LIMIT = 10_000
 private const val FULL_MESSAGE_TEXT_MAX_CHARS = 1_000_000
 
 internal fun isCurrentHistoryLoad(
