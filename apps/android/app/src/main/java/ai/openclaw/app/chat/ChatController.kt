@@ -79,6 +79,10 @@ private const val WEAR_AGENT_PULSE_SWARM_MAX_ROWS = 1_000
 private const val WEAR_AGENT_PULSE_SWARM_FETCH_LIMIT = WEAR_AGENT_PULSE_SWARM_MAX_ROWS + 1
 private const val WEAR_AGENT_PULSE_DIRECT_CHILDREN_GROUP = "__wear_agent_pulse_direct_children__"
 private const val SUBAGENT_ACTIVITY_RETENTION_MS = 60_000L
+// Gateway titles only ride the live item stream. Keep a bounded per-session copy so
+// the persisted row that replaces the live row keeps the human title, not the command.
+private const val MAX_LIVE_TOOL_TITLES_PER_SESSION = 200
+private const val MAX_LIVE_TOOL_TITLE_SESSIONS = 8
 private const val RUN_ACTIVITY_COMPLETED_DISPLAY_MS = 2_500L
 private const val RUN_ACTIVITY_DISCONNECT_DISPLAY_MS = 120_000L
 private const val MAX_RETAINED_TERMINAL_SUBAGENT_TASKS = 100
@@ -609,6 +613,7 @@ class ChatController internal constructor(
   }
 
   private val pendingToolCallsById = ConcurrentHashMap<String, OwnedPendingToolCall>()
+  private val liveToolTitlesBySession = mutableMapOf<String, MutableMap<String, String>>()
   private val _pendingToolCalls = MutableStateFlow<List<ChatPendingToolCall>>(emptyList())
   val pendingToolCalls: StateFlow<List<ChatPendingToolCall>> = _pendingToolCalls.asStateFlow()
 
@@ -4995,7 +5000,16 @@ class ChatController internal constructor(
                 // history for that same session must not repaint the empty chat.
                 val incoming =
                   if (pendingLocalNewChat.value) emptyList() else history.messages
-                val nextMessages = mergeOptimisticMessages(incoming = incoming, optimistic = optimisticMessagesByRunId.values)
+                // History never carries the gateway title, so rows rebuilt from it would drop
+                // back to the raw command. Keep the titles already known for this session:
+                // cached rows plus whatever the live stream reported during this process.
+                val rememberedTitles =
+                  collectToolTitles(_messages.value) + liveToolTitles(sessionKey)
+                val nextMessages =
+                  carryToolTitles(
+                    mergeOptimisticMessages(incoming = incoming, optimistic = optimisticMessagesByRunId.values),
+                    rememberedTitles,
+                  )
                 // Merge before pruning: the canonical user row often arrives without inline
                 // media, so pruning the optimistic row first would discard the only image bytes.
                 prunePersistedOptimisticMessages(history.messages)
@@ -5064,7 +5078,9 @@ class ChatController internal constructor(
                   requestCacheScope,
                   requestAgentId,
                   sessionKey,
-                  history.messages,
+                  // Persist the carried projection, not the raw history: otherwise the
+                  // gateway titles are lost on the next cold start.
+                  nextMessages,
                   appliedHistoryEntry.takeIf { appliedPurpose == HistoryRefreshPurpose.RestoreSession && history.sessionInfo != null },
                 )
                 HistoryRefreshResult.Applied(historyBranchState, appliedPurpose)
@@ -7238,6 +7254,8 @@ class ChatController internal constructor(
         if (phase.isNullOrEmpty() || name.isNullOrEmpty() || toolCallId.isNullOrEmpty()) return
 
         val ts = payload["ts"].asLongOrNull() ?: System.currentTimeMillis()
+        val toolTitle = data.get("title").asStringOrNull()
+        rememberLiveToolTitle(sessionKey ?: _sessionKey.value, toolCallId, toolTitle)
         synchronized(gatewayScopeApplyLock) {
           // liveRunOwner already attributes a null runId to a sole pending run.
           // If it still returns null the event is unattributable, and storing
@@ -7258,6 +7276,8 @@ class ChatController internal constructor(
                     startedAtMs = existing?.startedAtMs ?: ts,
                     isError = null,
                     liveDiff = existing?.liveDiff,
+                    label = existing?.label,
+                    title = existing?.title ?: toolTitle?.trim()?.takeIf { it.isNotEmpty() },
                   ),
                 )
               publishPendingToolCalls()
@@ -7308,9 +7328,9 @@ class ChatController internal constructor(
 
         val ts = payload["ts"].asLongOrNull() ?: System.currentTimeMillis()
         val status = data.get("status").asStringOrNull()
-        val label =
-          data.get("meta").asStringOrNull()
-            ?: data.get("title").asStringOrNull()
+        val title = data.get("title").asStringOrNull()
+        val meta = data.get("meta").asStringOrNull()
+        rememberLiveToolTitle(sessionKey ?: _sessionKey.value, toolCallId, title)
         synchronized(gatewayScopeApplyLock) {
           // Same guard as the legacy tool branch: an unattributable event stored
           // with a null owner could never be cleared again.
@@ -7330,7 +7350,8 @@ class ChatController internal constructor(
                     startedAtMs = existing?.startedAtMs ?: ts,
                     isError = if (status == "failed" || status == "error") true else existing?.isError,
                     liveDiff = existing?.liveDiff,
-                    label = label?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.label,
+                    label = meta?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.label,
+                    title = title?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.title,
                     done = finished,
                   ),
                 )
@@ -7489,6 +7510,36 @@ class ChatController internal constructor(
     synchronized(gatewayScopeApplyLock) {
       pendingToolCallsById.clear()
       publishPendingToolCalls()
+    }
+  }
+
+  /** Remembers a gateway title so the transcript row replacing the live row keeps it. */
+  private fun rememberLiveToolTitle(
+    sessionKey: String?,
+    toolCallId: String,
+    title: String?,
+  ) {
+    val key = sessionKey?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    val value = title?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    if (toolCallId.isEmpty()) return
+    synchronized(liveToolTitlesBySession) {
+      val titles = liveToolTitlesBySession.getOrPut(key) { mutableMapOf() }
+      // Re-insert so the newest title also counts as the most recently used one.
+      titles.remove(toolCallId)
+      titles[toolCallId] = value
+      while (titles.size > MAX_LIVE_TOOL_TITLES_PER_SESSION) {
+        titles.remove(titles.keys.first())
+      }
+      while (liveToolTitlesBySession.size > MAX_LIVE_TOOL_TITLE_SESSIONS) {
+        liveToolTitlesBySession.remove(liveToolTitlesBySession.keys.first())
+      }
+    }
+  }
+
+  private fun liveToolTitles(sessionKey: String?): Map<String, String> {
+    val key = sessionKey?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+    return synchronized(liveToolTitlesBySession) {
+      liveToolTitlesBySession[key]?.toMap().orEmpty()
     }
   }
 
@@ -9114,7 +9165,21 @@ private fun toolPresentationArguments(args: JsonObject?): JsonObject? {
   if (args == null) return null
   val projected =
     buildJsonObject {
-      listOf("command", "cmd", "path", "filePath", "query", "url", "target", "description", "markdown").forEach { key ->
+      listOf(
+          "command",
+          "cmd",
+          "path",
+          "filePath",
+          "query",
+          "url",
+          "target",
+          "description",
+          "markdown",
+          "action",
+          "name",
+          "proposal_id",
+        )
+        .forEach { key ->
         boundedToolText(args[key].asStringOrNull(), CHAT_TOOL_DETAIL_MAX_CHARS)?.let { put(key, JsonPrimitive(it)) }
       }
       (args["plan"] as? JsonArray)?.let { plan ->
@@ -9137,6 +9202,56 @@ private fun toolPresentationArguments(args: JsonObject?): JsonObject? {
       }
     }
   return projected.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Gathers the tool titles already known for a transcript, keyed by tool call id. Feeding this
+ * back into [carryToolTitles] keeps rows from losing their title when a history refresh
+ * rebuilds them without one (history carries the command, not the gateway title).
+ */
+internal fun collectToolTitles(messages: List<ChatMessage>): Map<String, String> {
+  if (messages.isEmpty()) return emptyMap()
+  val titles = mutableMapOf<String, String>()
+  for (message in messages) {
+    for (part in message.content) {
+      val tool = part.toolActivity ?: continue
+      val toolCallId = tool.toolCallId?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+      val title = tool.title?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+      titles[toolCallId] = title
+    }
+  }
+  return titles
+}
+
+/**
+ * Backfills gateway-supplied tool titles onto transcript rows. Gateways only put the
+ * human title on the live item stream, so the history row that replaces the live row
+ * would otherwise fall back to the raw command. Returns [messages] unchanged when
+ * nothing matches so callers keep referential equality for recomposition.
+ */
+internal fun carryToolTitles(
+  messages: List<ChatMessage>,
+  titles: Map<String, String>?,
+): List<ChatMessage> {
+  if (messages.isEmpty() || titles.isNullOrEmpty()) return messages
+  var changed = false
+  val next =
+    messages.map outer@{ message ->
+      var messageChanged = false
+      val content =
+        message.content.map inner@{ part ->
+          val tool = part.toolActivity ?: return@inner part
+          val toolCallId = tool.toolCallId ?: return@inner part
+          if (!tool.title.isNullOrBlank()) return@inner part
+          val title = titles[toolCallId] ?: return@inner part
+          messageChanged = true
+          part.copy(toolActivity = tool.copy(title = title))
+        }
+      if (!messageChanged) return@outer message
+      changed = true
+      message.copy(content = content)
+    }
+  return if (changed) next else messages
 }
 
 private fun parseToolActivityContent(
@@ -9167,6 +9282,7 @@ private fun parseToolActivityContent(
         result = result,
         isError = obj["isError"] == JsonPrimitive(true),
         arguments = toolPresentationArguments(args),
+        title = obj["title"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
       ),
   )
 }
@@ -9175,7 +9291,7 @@ private fun parseTopLevelToolResult(obj: JsonObject): ChatMessageContent? {
   val synthetic =
     buildMap<String, JsonElement> {
       put("type", JsonPrimitive("toolResult"))
-      listOf("toolCallId", "tool_call_id", "toolUseId", "tool_use_id", "callId", "name", "toolName", "tool_name", "isError", "content", "result", "text").forEach { key ->
+      listOf("toolCallId", "tool_call_id", "toolUseId", "tool_use_id", "callId", "name", "toolName", "tool_name", "title", "isError", "content", "result", "text").forEach { key ->
         obj[key]?.let { put(key, it) }
       }
     }

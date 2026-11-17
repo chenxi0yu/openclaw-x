@@ -88,6 +88,7 @@ import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.ui.design.ClawTurnTopPill
 import ai.openclaw.app.ui.design.LocalClawHazeState
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
@@ -226,6 +227,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -1258,6 +1260,40 @@ internal fun ChatScreen(
         )
       }
     },
+    onRetryAssistantMessage = { entryId ->
+      val ownerSnapshot = composerOwner
+      scope.launch {
+        val result = viewModel.rewindChatAtEntry(entryId) ?: return@launch
+        if (!viewModel.isCurrentChatComposerOwner(ownerSnapshot)) return@launch
+        val text = result.editorText.orEmpty()
+        val attachments = result.editorAttachments.toPendingAttachments()
+        if (text.isBlank() && attachments.isEmpty()) return@launch
+        // Direct journaled send (the notification-reply path): the retry must not
+        // touch whatever draft the user is composing in the input bar.
+        val accepted =
+          viewModel.sendChatForOwnerAwaitAcceptance(
+            owner = ownerSnapshot,
+            message = text,
+            thinking = thinkingLevel,
+            attachments = attachments.map(PendingAttachment::toOutgoingAttachment),
+            idempotencyKey = UUID.randomUUID().toString(),
+          )
+        if (!accepted) {
+          // The rewind already removed the turn; a send that never journaled must
+          // not swallow its question — hand it back like a plain rewind would.
+          viewModel.setChatDraft(
+            ChatDraft(
+              text = text,
+              placement = ChatDraftPlacement.Replace,
+              owner = ownerSnapshot,
+              expectedExistingText = inputDrafts[ownerSnapshot].orEmpty(),
+              acceptsEmptyText = true,
+              attachments = attachments,
+            ),
+          )
+        }
+      }
+    },
     onForkMessage = { entryId ->
       scope.launch {
         val result = viewModel.forkChatAtEntry(entryId) ?: return@launch
@@ -1312,6 +1348,7 @@ internal fun ChatScreen(
     composerStyle = composerBarStyle,
     composerBottomInset = simpleComposerBottomInset,
     hazeState = chatHazeState,
+    backdrop = chatBackdrop,
     overlay = {
       Box(Modifier.fillMaxSize()) {
         val selectedShareIds = shareSelection.orEmpty().intersect(shareSelectionCandidates)
@@ -2101,6 +2138,8 @@ private fun ChatMessageList(
   sessionActionsEnabled: Boolean,
   onRewindMessage: (String) -> Unit,
   onForkMessage: (String) -> Unit,
+  /** Retry under a finished reply: rewinds to the turn's user entry and resends it. */
+  onRetryAssistantMessage: (String) -> Unit,
   /** Checked message ids while the batch share picker is open; null while browsing. */
   shareSelection: Set<String>? = null,
   onEnterShareSelection: (selected: Set<String>, all: Set<String>) -> Unit = { _, _ -> },
@@ -2123,6 +2162,8 @@ private fun ChatMessageList(
   composerBottomInset: Dp = 10.dp,
   /** Backdrop long-press message menus blur. Published to the transcript. */
   hazeState: HazeState? = null,
+  /** Pane-wide glass source: the turn pill refracts the transcript behind it. */
+  backdrop: Backdrop? = null,
   /** Pane-wide layer above header and transcript: hosts the morph menu. */
   overlay: @Composable () -> Unit = {},
   /** The pane's shared morph surface, published to every slot below. */
@@ -2133,6 +2174,7 @@ private fun ChatMessageList(
   header: @Composable (Boolean, Boolean) -> Unit,
   composer: @Composable (Boolean, Boolean) -> Unit,
 ) {
+  var dismissedSkillNoticeKeys by remember(sessionKey) { mutableStateOf<Set<String>>(emptySet()) }
   val onShowThinkingDetail: (String) -> Unit = { text ->
     onToolDetail(
       ToolActivityDetail(
@@ -2226,9 +2268,18 @@ private fun ChatMessageList(
   // often is what made the transcript stutter mid-answer.
   val revealTracker = remember(sessionKey) { ChatChainRevealTracker() }
   val rowCount = timeline.items.size
+  // O(1) row signature: never deep-compare timeline.items on every streaming
+  // delta (that dropped frames and made the answer arrive in late chunks). The
+  // newest/oldest keys still catch a same-count live->history handoff.
+  val firstRowKey = timeline.items.firstOrNull()?.let(::chatTimelineItemKey)
+  val lastRowKey = timeline.items.lastOrNull()?.let(::chatTimelineItemKey)
   val revealKeys =
-    remember(sessionKey, rowCount) { revealTracker.animateKeys(timeline.items.map(::chatTimelineItemKey)) }
-  LaunchedEffect(sessionKey, rowCount) { revealTracker.mark(timeline.items.map(::chatTimelineItemKey)) }
+    remember(sessionKey, rowCount, firstRowKey, lastRowKey) {
+      revealTracker.animateKeys(timeline.items.map(::chatTimelineItemKey))
+    }
+  LaunchedEffect(sessionKey, rowCount, firstRowKey, lastRowKey) {
+    revealTracker.mark(timeline.items.map(::chatTimelineItemKey))
+  }
   // Which folded step groups the user has opened. Keyed by the fold's own key,
   // so it survives recomposition but resets when the session changes.
   val expandedSteps = remember(sessionKey) { mutableStateMapOf<String, Boolean>() }
@@ -2315,6 +2366,11 @@ private fun ChatMessageList(
   // The same surface is published downward as the pane's morph host, so the
   // composer's ＋ and model menus and a long-pressed message claim it instead of
   // each owning an overlay they would then have to position themselves.
+  // The turn pill is hosted outside ChatPaneLayout (see the call below): a
+  // backdrop consumer must never sit inside the layer it samples, or libhwui
+  // recurses while preparing the render tree and aborts. The layout still owns
+  // the header measurement, so its transcript slot publishes the reserve up.
+  var turnTopReserve by remember { mutableStateOf(0.dp) }
   CompositionLocalProvider(LocalClawMorphMenuHost provides morphHost) {
     Box(modifier = modifier) {
     ChatPaneLayout(
@@ -2334,6 +2390,7 @@ private fun ChatMessageList(
     status = conversationStatus,
     composer = { compact, tabletop -> composer(compact, tabletop) },
     transcript = { headerReserve ->
+      SideEffect { turnTopReserve = headerReserve }
       CompositionLocalProvider(
         LocalChatReaderNavigation provides readerScroll.navigation,
         // Long-press menus are launched from deep inside the rows; publishing
@@ -2351,6 +2408,7 @@ private fun ChatMessageList(
           catalogRevision = gatewayCatalogRevision,
           prepareRead = prepareFullMessageRead,
         ) { visibleContent, disclosure ->
+          Box(modifier = Modifier.fillMaxSize()) {
           Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             LazyColumn(
               modifier = Modifier.fillMaxSize().nestedScroll(readerScroll.nestedScrollConnection).onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
@@ -2451,34 +2509,50 @@ private fun ChatMessageList(
                               lastLiveText = lastLiveAnswerText,
                               text = messageRevealText,
                             )
-                        ChatBubble(
-                          blockRevealKey = if (persistedEntrance) "message:${item.message.id}" else null,
-                          blockRevealAnimate = persistedEntrance,
-                          messageId = item.message.id,
-                          entryId = item.message.entryId,
-                          role = item.message.role,
-                          live = false,
-                          content = visibleContent(item.message).filter { it.toolActivity == null },
-                          timestampMs = item.message.timestampMs.takeIf { item.showTimestamp },
-                          workDurationMs = item.workDurationMs,
-                          onQuoteMessage = onQuoteMessage,
-                          onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
-                          sessionActionsEnabled = sessionActionsEnabled,
-                          onRewindMessage = onRewindMessage,
-                          onForkMessage = onForkMessage,
-                          onShare = shareSeed,
-                          selectionActive = shareSelectionActive,
-                          speechState = speechState,
-                          onToggleListen = onToggleListen,
-                          inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
-                          inlineWidgetResolverReady = healthOk,
-                          resolveInlineWidgetResource = resolveInlineWidgetResource,
-                          loadImageArtifact = loadImageArtifact,
-                          loadMediaArtifact = loadMediaArtifact,
-                          senderLabel = item.message.senderLabel,
-                          disclosure = { disclosure(item.message) },
-                          onShowThinking = onShowThinkingDetail,
-                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                          ChatBubble(
+                            blockRevealKey = if (persistedEntrance) "message:${item.message.id}" else null,
+                            blockRevealAnimate = persistedEntrance,
+                            messageId = item.message.id,
+                            entryId = item.message.entryId,
+                            role = item.message.role,
+                            live = false,
+                            content = visibleContent(item.message).filter { it.toolActivity == null },
+                            timestampMs = item.message.timestampMs.takeIf { item.showTimestamp },
+                            workDurationMs = item.workDurationMs,
+                            onQuoteMessage = onQuoteMessage,
+                            onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
+                            sessionActionsEnabled = sessionActionsEnabled,
+                            onRewindMessage = onRewindMessage,
+                            onForkMessage = onForkMessage,
+                            onShare = shareSeed,
+                            selectionActive = shareSelectionActive,
+                            speechState = speechState,
+                            onToggleListen = onToggleListen,
+                            inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
+                            inlineWidgetResolverReady = healthOk,
+                            resolveInlineWidgetResource = resolveInlineWidgetResource,
+                            loadImageArtifact = loadImageArtifact,
+                            loadMediaArtifact = loadMediaArtifact,
+                            senderLabel = item.message.senderLabel,
+                            disclosure = { disclosure(item.message) },
+                            onShowThinking = onShowThinkingDetail,
+                          )
+                          // Every finished reply owns a persistent action bar, history rows
+                          // included; only the row that just landed plays the entrance.
+                          if (chatAssistantReplyContent(item) != null) {
+                            val retryEntryId = chatRetrySourceEntryId(timeline.items, index)
+                            ChatAssistantActionBar(
+                              messageId = item.message.id,
+                              copyText = chatMessagePlainText(visibleContent(item.message).filter { it.toolActivity == null }),
+                              onShare = shareSeed,
+                              retryEnabled = sessionActionsEnabled,
+                              onRetry = retryEntryId?.let { id -> { onRetryAssistantMessage(id) } },
+                              animateEntrance = animateReveal,
+                              pickerActive = shareSelectionActive,
+                            )
+                          }
+                        }
                       }
                     }
 
@@ -2564,6 +2638,16 @@ private fun ChatMessageList(
                     is ChatTimelineItem.SystemDivider -> {
                       ChatSystemDividerRow(item)
                     }
+                    is ChatTimelineItem.SkillLearnedNotice -> {
+                      if (item.key !in dismissedSkillNoticeKeys) {
+                        ChatSkillLearnedNoticeRow(
+                          item = item,
+                          onDismiss = {
+                            dismissedSkillNoticeKeys = dismissedSkillNoticeKeys + item.key
+                          },
+                        )
+                      }
+                    }
 
                     is ChatTimelineItem.StreamingAssistant -> {
                       ChatBubble(
@@ -2648,9 +2732,87 @@ private fun ChatMessageList(
                   .padding(bottom = chatComposerClearance(composerStyle, composerBottomInset)),
             )
           }
+          }
         }
       }
     },
+    )
+    // Predicts "I want to re-read the start of this turn": while the transcript
+    // moves, a small pill hangs under the bar and parks the prompt that opened
+    // the turn at the top of the viewport right there. It is a sibling of the
+    // pane, in the same slot the morph menu uses, because its glass samples the
+    // pane backdrop and a consumer inside that captured layer aborts libhwui.
+    val turnTopScope = rememberCoroutineScope()
+    var turnTopArmed by remember(sessionKey) { mutableStateOf(false) }
+    var turnTopSuppressed by remember(sessionKey) { mutableStateOf(false) }
+    LaunchedEffect(readerScroll.scrolling) {
+      if (readerScroll.scrolling) {
+        // A jump we started ourselves must not bring the pill straight back.
+        if (!turnTopSuppressed) turnTopArmed = true
+      } else if (turnTopArmed) {
+        delay(CHAT_TURN_TOP_PILL_IDLE_MS)
+        turnTopArmed = false
+      }
+    }
+    // Two coordinate spaces: the pill is placed in pane space, where the bar's
+    // foot is reserve - 8dp, while the scroll target lives in transcript space,
+    // whose top edge sits the pane inset (10dp) lower. Both work out to the same
+    // line — 2dp under the bar — so the pill sits exactly where the prompt lands.
+    val turnTopPillTop = (turnTopReserve - 6.dp).coerceAtLeast(0.dp)
+    val turnTopPadding = (turnTopReserve - 16.dp).coerceAtLeast(0.dp)
+    val turnTopPx = with(density) { turnTopPadding.roundToPx() }
+    val turnTopTolerancePx = with(density) { 8.dp.roundToPx() }
+    // Streaming hands us a new item list per token; the derived block below must
+    // always read the latest one under a stable state object.
+    val turnTopItems by rememberUpdatedState(timeline.items)
+    // Plain Boolean, so a pixel-by-pixel scroll only recomposes when it flips.
+    val turnTopOffered by remember(readerScroll.listState, turnTopPx, turnTopTolerancePx) {
+      derivedStateOf {
+        chatTurnTopJump(
+          layout = readerScroll.listState.layoutInfo,
+          items = turnTopItems,
+          topPx = turnTopPx,
+          tolerancePx = turnTopTolerancePx,
+        )?.aligned == false
+      }
+    }
+    ClawTurnTopPill(
+      visible =
+        turnTopArmed &&
+          turnTopOffered &&
+          !turnTopSuppressed &&
+          !shareSelectionActive &&
+          !textSelection.active,
+      label = "定位到本消息顶部",
+      backdrop = backdrop,
+      onClick = {
+        val jump =
+          chatTurnTopJump(
+            layout = readerScroll.listState.layoutInfo,
+            items = timeline.items,
+            topPx = turnTopPx,
+            tolerancePx = turnTopTolerancePx,
+          )
+        if (jump != null) {
+          turnTopArmed = false
+          turnTopSuppressed = true
+          readerScroll.navigation.launch(turnTopScope) {
+            try {
+              readerScroll.listState.animateTurnTopJump(
+                anchorIndex = jump.anchorIndex,
+                scrollOffset = jump.scrollOffset,
+                topPx = turnTopPx,
+              )
+            } finally {
+              turnTopSuppressed = false
+            }
+          }
+        }
+      },
+      modifier =
+        Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = turnTopPillTop),
     )
     // Above every pane slot, including the header the capsule lives in.
     overlay()
@@ -2660,6 +2822,9 @@ private fun ChatMessageList(
 
 /** How long a turn stays visibly working while the main run yields to a subagent. */
 private const val CHAT_TURN_WORKING_GRACE_MS = 45_000L
+
+/** Reading stillness after which the "back to this turn's prompt" pill retires. */
+private const val CHAT_TURN_TOP_PILL_IDLE_MS = 2_500L
 
 /**
  * Decides whether a newly persisted assistant message gets a one-shot blur
@@ -3228,11 +3393,20 @@ private fun chatTimelineRowSpacing(
 ): Dp =
   when {
     above == null -> 0.dp
+    // A new user prompt opens a turn: give it clear separation from the reply
+    // that precedes it, even when that reply ended in a chain row.
+    below.isUserMessageRow() -> 28.dp
     // Chain rows already carry 3.dp of their own vertical padding, so 0 here
     // leaves a ~6-7.dp gap - the same rhythm as the 4.dp between text lines.
     above.isChatChainRow() || below.isChatChainRow() -> 0.dp
     else -> 12.dp
   }
+
+/** True for a user prompt bubble (not an assistant row or a system notice). */
+private fun ChatTimelineItem.isUserMessageRow(): Boolean {
+  val message = (this as? ChatTimelineItem.Message)?.message ?: return false
+  return message.role.trim().equals("user", ignoreCase = true)
+}
 
 /** User bubbles are wide rounded rectangles, never full capsules. */
 internal const val CHAT_BUBBLE_CORNER_RADIUS_DP = 16

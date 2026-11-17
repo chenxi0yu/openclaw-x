@@ -12,6 +12,8 @@ import ai.openclaw.app.chat.ChatToolActivity
 import ai.openclaw.app.chat.OUTBOX_OWNER_CHANGED_ERROR
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * How long a live tool row may trail the newest transcript row before it is
@@ -98,6 +100,12 @@ internal sealed class ChatTimelineItem {  data class Message(
     val secondary: String? = null,
   ) : ChatTimelineItem()
 
+  data class SkillLearnedNotice(
+    val key: String,
+    val skillName: String,
+    val proposalId: String?,
+  ) : ChatTimelineItem()
+
   /**
    * One reasoning block in the turn chain: thinking -> tool -> thinking -> answer.
    * [text] stays empty while the gateway has streamed no reasoning yet; the row
@@ -176,10 +184,10 @@ internal fun buildChatTimeline(
   val stream = streamingAssistantText?.takeIf { it.isNotBlank() }
   val thinking = streamingThinkingText?.trim()?.takeIf { it.isNotEmpty() }
   // The transcript is written as soon as a call starts, so it usually already
-  // holds a row for a tool that is still running. The live item stream is
-  // therefore only used to say which of those rows are still in flight: the
-  // transcript row stays the single source of the row itself, and a separate
-  // pending row would just double it.
+  // holds a row for a tool that is still running. While ordered live phases are
+  // active the phase block renders the current turn's tool rows (interleaved
+  // with reasoning) and the transcript hides those same rows below; the settled
+  // filter here only feeds the legacy stack, orphan rows and liveness checks.
   val settledToolCallIds = transcriptToolCallIds(messages)
   // A running row whose start event never got its matching end would otherwise
   // stay on screen forever. The transcript already carries these rows, so a live
@@ -210,7 +218,10 @@ internal fun buildChatTimeline(
       buildLivePhaseItems(
         stream = stream,
         thinking = thinking,
-        liveToolCalls = liveToolCalls,
+        // Pass the full pending list (incl. calls already persisted) so the phase
+        // block keeps its tool anchors and renders thinking -> tool interleaved.
+        // The transcript hides those same rows below to avoid doubling.
+        liveToolCalls = livePendingToolCalls,
         checkpoints = livePhaseCheckpoints,
         pendingRunCount = pendingRunCount,
         turnWorking = turnWorking,
@@ -240,24 +251,52 @@ internal fun buildChatTimeline(
       .filter(String::isNotEmpty)
       .distinct()
   val transcriptItems = buildTranscriptTimeline(messages).asReversed()
+  val newestUserIndex =
+    transcriptItems.indexOfFirst { item ->
+      (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
+    }
   val visibleTranscriptItems =
-    if (liveTurnActive && liveThinkingTexts.isNotEmpty()) {
-      val newestUserIndex =
-        transcriptItems.indexOfFirst { item ->
-          (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
-        }
+    if (liveTurnActive && (liveThinkingTexts.isNotEmpty() || phaseToolIds.isNotEmpty())) {
       if (newestUserIndex < 0) {
         transcriptItems
       } else {
-        transcriptItems.filterIndexed { index, item ->
-          val persistedThinking = (item as? ChatTimelineItem.Thinking)?.text ?: return@filterIndexed true
-          index >= newestUserIndex ||
-            liveThinkingTexts.none { live -> thinkingTextsOverlap(live, persistedThinking) }
+        transcriptItems.mapIndexedNotNull { index, item ->
+          val inCurrentTurn = index < newestUserIndex
+          when {
+            inCurrentTurn && item is ChatTimelineItem.Thinking ->
+              item.takeIf { persisted ->
+                liveThinkingTexts.none { live -> thinkingTextsOverlap(live, persisted.text) }
+              }
+            // The live phase block owns these tool rows while the run is live;
+            // hide the persisted copy here or the turn renders as two stacked
+            // blocks (all tools above all thinking) instead of interleaved.
+            inCurrentTurn && item is ChatTimelineItem.CompletedTools && phaseToolIds.isNotEmpty() -> {
+              val remaining = item.tools.filterNot { it.toolCallId in phaseToolIds }
+              if (remaining.isEmpty()) null else item.copy(tools = remaining)
+            }
+            else -> item
+          }
         }
       }
     } else {
       transcriptItems
     }
+  // A history tool row can land before its agent start event. Only the current
+  // turn may still be in flight; older rows always have their result merged, so
+  // fencing here keeps historical rows from reading 正在… during a new run.
+  val currentTurnUnfinishedToolIds =
+    if (liveTurnActive && newestUserIndex > 0) {
+      transcriptItems
+        .subList(0, newestUserIndex)
+        .filterIsInstance<ChatTimelineItem.CompletedTools>()
+        .flatMap { it.tools }
+        .filter { it.result == null && !it.isError }
+        .mapNotNull { it.toolCallId }
+        .toSet()
+    } else {
+      emptySet()
+    }
+  val effectiveRunningIds = runningIds + currentTurnUnfinishedToolIds
   val items =
     // reverseLayout: index 0 renders bottom-most; queued commands are the newest user input.
     foldFinishedChainSteps(
@@ -299,7 +338,10 @@ internal fun buildChatTimeline(
               add(
                 ChatTimelineItem.Thinking(
                   text = liveThinking,
-                  streaming = true,
+                  // Collapse the preview as soon as answer prose exists; keeping it
+                  // expanded for the whole run made the last thinking linger open
+                  // while the answer streamed (legacy stack has no phase diff).
+                  streaming = stream == null,
                   key = "live-current",
                 ),
               )
@@ -310,11 +352,15 @@ internal fun buildChatTimeline(
           addAll(visibleTranscriptItems)
         }
         .map { item ->
-          if (item !is ChatTimelineItem.CompletedTools || runningIds.isEmpty()) return@map item
-          if (item.tools.none { it.toolCallId in runningIds }) return@map item
-          item.copy(runningIds = runningIds)
+          if (item !is ChatTimelineItem.CompletedTools) return@map item
+          if (effectiveRunningIds.isEmpty() || item.tools.none { it.toolCallId in effectiveRunningIds }) return@map item
+          item.copy(runningIds = effectiveRunningIds)
         },
-      enabled = !liveTurnActive,
+      // Older turns stay folded during the live run too; only the newest turn is
+      // exempt (handled inside). Unfolding them while the answer streamed made the
+      // whole transcript re-layout on completion, which read as the reader's
+      // viewport jumping a screenful.
+      enabled = true,
     )
   if (items.isEmpty()) {
     return ChatTimeline(
@@ -395,10 +441,12 @@ private fun buildLivePhaseItems(
   checkpoints.forEachIndexed { index, checkpoint ->
     val phaseText = checkpoint.textSnapshot.removePrefixOrSelf(previousText).trimStart('\n')
     val phaseThinking = checkpoint.thinkingSnapshot.removePrefixOrSelf(previousThinking).trimStart('\n')
-    // The tool row itself may already be owned by the transcript (a call is
-    // recorded as soon as it starts), and liveToolCalls filters those out. Keep
-    // the phase regardless: dropping it also dropped its reasoning and prose,
-    // which is what made the first "思考完成" vanish until the next one arrived.
+    // The caller passes the full pending list (including calls already persisted
+    // to the transcript), so a settled call keeps its tool anchor here and the
+    // phase renders thinking -> tool interleaved; the transcript hides the same
+    // row. Keep the phase even when the tool is absent from the pending list:
+    // dropping it also dropped its reasoning and prose, which is what made the
+    // first "思考完成" vanish until the next one arrived.
     phases +=
       LivePhase(
         thinking = phaseThinking,
@@ -557,6 +605,39 @@ internal fun ChatMessage.isForwardedBoundary(): Boolean =
   role.trim().equals("assistant", ignoreCase = true) &&
     provenance?.kind == "inter_session" && provenance.sourceTool == "sessions_send"
 
+private data class SkillLearnedNoticeData(
+  val skillName: String,
+  val proposalId: String?,
+)
+
+/**
+ * Skill Workshop is a Gateway-owned tool contract. Only its explicit create/apply
+ * actions become a learned-skill notice; arbitrary tool titles and result prose do
+ * not affect the chat timeline.
+ */
+private fun ChatToolActivity.skillLearnedNotice(): SkillLearnedNoticeData? {
+  if (name.trim() != "skill_workshop" || isError) return null
+  val action = arguments?.get("action").asStringOrNull() ?: return null
+  if (action != "create" && action != "apply") return null
+  val skillName =
+    arguments
+      ?.get("name")
+      .asStringOrNull()
+      ?.trim()
+      ?.takeIf(String::isNotEmpty)
+      ?: return null
+  val proposalId =
+    arguments
+      ?.get("proposal_id")
+      .asStringOrNull()
+      ?.trim()
+      ?.takeIf(String::isNotEmpty)
+  return SkillLearnedNoticeData(skillName = skillName, proposalId = proposalId)
+}
+
+private fun kotlinx.serialization.json.JsonElement?.asStringOrNull(): String? =
+  (this as? JsonPrimitive)?.contentOrNull
+
 /** Build transcript rows in source order so hidden turn boundaries fence tool groups. */
 private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimelineItem> {
   val toolsByMessage = projectTranscriptToolActivity(messages)
@@ -568,6 +649,15 @@ private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimel
 
     fun flushCompletedTools() {
       if (completedTools.isEmpty()) return
+      completedTools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
+        add(
+          ChatTimelineItem.SkillLearnedNotice(
+            key = "${checkNotNull(completedToolsKey)}:${notice.proposalId ?: notice.skillName}",
+            skillName = notice.skillName,
+            proposalId = notice.proposalId,
+          ),
+        )
+      }
       add(ChatTimelineItem.CompletedTools(checkNotNull(completedToolsKey), coalesceToolActivity(completedTools), completedToolsTurnBoundary))
       completedTools.clear()
       completedToolsKey = null
@@ -593,6 +683,9 @@ private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimel
         completedTools.addAll(tools)
       } else {
         flushCompletedTools()
+        tools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
+          add(ChatTimelineItem.SkillLearnedNotice("$key:${notice.proposalId ?: notice.skillName}", notice.skillName, notice.proposalId))
+        }
         val classified = classifyTranscriptMessage(message, index)
         val reasoningRow = classified?.reasoningOnlyRow()
         if (reasoningRow != null) {
@@ -918,6 +1011,7 @@ internal fun chatTimelineItemKey(item: ChatTimelineItem): String =
     is ChatTimelineItem.TurnRecapSummary -> "turn-recap"
     is ChatTimelineItem.SystemNotice -> item.key
     is ChatTimelineItem.SystemDivider -> item.key
+    is ChatTimelineItem.SkillLearnedNotice -> "skill-learned:${item.key}"
     is ChatTimelineItem.StreamingAssistant -> item.key
     is ChatTimelineItem.CollapsedSteps -> item.key
     is ChatTimelineItem.Thinking -> "thinking:${item.key ?: item.streaming}"
@@ -1050,6 +1144,7 @@ private fun mergeToolActivity(
     result = next.result ?: previous.result,
     isError = previous.isError || next.isError,
     arguments = previous.arguments ?: next.arguments,
+    title = previous.title ?: next.title,
   )
 
 private fun coalesceToolActivity(parts: List<ChatToolActivity>): List<ChatToolActivity> {

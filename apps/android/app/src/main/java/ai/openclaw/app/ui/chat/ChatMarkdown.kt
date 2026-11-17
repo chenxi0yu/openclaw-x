@@ -671,7 +671,9 @@ private fun RenderChatInlineText(
   val styled = remember(text, fallbackFamily) { text.withScriptGlyphFallback(fallbackFamily) }
   val segments =
     remember(styled.text) {
-      if (containsInlineMath(styled.text)) splitInlineLatex(styled.text) else emptyList()
+      // Bare TeX (a formula the model never wrapped in `$`) is recovered inside
+      // splitInlineLatex, so this cannot be gated on a delimiter check.
+      splitInlineLatex(styled.text)
     }
   val mathSegments = segments.filterIsInstance<InlineLatexSegment.Math>()
   val hit = rememberChatTextHitTarget()

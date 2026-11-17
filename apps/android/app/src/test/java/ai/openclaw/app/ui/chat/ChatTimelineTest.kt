@@ -230,6 +230,57 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun settledToolWithCheckpointStaysInterleavedInLiveBlockNotStackedAboveThinking() {
+    val user = textMessage(id = "user-1", role = "user", text = "go")
+    val persistedThinking =
+      ChatMessage(
+        id = "think-1",
+        role = "assistant",
+        content = listOf(ChatMessageContent(type = "thinking", text = "Thinking one")),
+        timestampMs = 1,
+      )
+    val persistedTool =
+      ChatMessage(
+        id = "call-1",
+        role = "assistant",
+        content = listOf(ChatMessageContent(type = "toolCall", toolActivity = ChatToolActivity("tool-1", "read", "path: a", null, false))),
+        timestampMs = 2,
+      )
+    val tool = ChatPendingToolCall(toolCallId = "tool-1", name = "read", startedAtMs = 1000L, done = true)
+    val checkpoint =
+      ChatLivePhaseCheckpoint(
+        toolCallId = "tool-1",
+        textSnapshot = "",
+        thinkingSnapshot = "Thinking one",
+        startedAtMs = 1000L,
+      )
+
+    val timeline =
+      buildChatTimeline(
+        messages = listOf(user, persistedThinking, persistedTool),
+        pendingRunCount = 1,
+        pendingToolCalls = listOf(tool),
+        streamingAssistantText = null,
+        streamingThinkingText = "Thinking one\n\nThinking two",
+        livePhaseCheckpoints = listOf(checkpoint),
+      )
+
+    // The transcript already owns a row for the settled call, but the live phase
+    // block must still render thinking -> tool -> thinking interleaved; the
+    // persisted copies are hidden, not stacked as a separate tools block.
+    assertEquals(
+      listOf(
+        "thinking:live-thinking:1",
+        "tools:tool-1",
+        "thinking:live-current",
+        "message:user-1",
+      ),
+      timeline.items.map(::chatTimelineItemKey),
+    )
+    assertTrue(timeline.items.none { it is ChatTimelineItem.CompletedTools })
+  }
+
+  @Test
   fun liveCheckpointWithoutItsPendingToolKeepsProseVisible() {
     val user = textMessage(id = "user-1", role = "user", text = "go")
     val checkpoint =
