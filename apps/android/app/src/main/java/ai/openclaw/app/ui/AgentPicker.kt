@@ -108,8 +108,7 @@ internal fun AgentPicker(
                 )
               }
             }
-          }
-          .padding(start = 6.dp, end = 12.dp),
+          }.padding(start = 6.dp, end = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

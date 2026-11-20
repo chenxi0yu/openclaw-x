@@ -21,18 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +70,8 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
 
 /**
  * Shared geometry and motion for the floating action menu.
@@ -87,15 +87,19 @@ internal object ClawGlassMenuDefaults {
   // The panel hugs its widest row instead of stretching across the sidebar.
   val MinWidth: Dp = 128.dp
   val MaxWidth: Dp = 224.dp
+
   // Matches the composer capsule so the floating cards and the input bar read as
   // one family of glass surfaces.
   val CornerRadius: Dp = 26.dp
   val ItemHeight: Dp = 40.dp
+
   // Selected rows use the same capsule silhouette as the floating card so the
   // tinted selection does not read as a separate, tighter nested surface.
   val ItemShapeRadius: Dp = CornerRadius
+
   /** Backdrop blur strength. Big enough that text behind the card stops being readable. */
   val BlurRadius: Dp = 32.dp
+
   /**
    * How much of the blurred backdrop the tint hides. Lower = more see-through:
    * the whole point of the card is that colours and shapes bleed through it, and
@@ -103,6 +107,7 @@ internal object ClawGlassMenuDefaults {
    */
   const val TintAlphaLight: Float = 0.30f
   const val TintAlphaDark: Float = 0.26f
+
   /**
    * Fill painted under the glass tint. The default keeps menus airy; a menu
    * that floats directly over another glass surface (the composer capsule)
@@ -110,6 +115,7 @@ internal object ClawGlassMenuDefaults {
    * showing through as a second, unsynced layer.
    */
   const val FillAlpha: Float = 0.58f
+
   /**
    * Enter fade. Deliberately much faster than the scale spring: the panel is
    * translucent, so while the fade is still running the surface underneath
@@ -117,14 +123,17 @@ internal object ClawGlassMenuDefaults {
    * opacity early leaves the spring to carry the motion on its own.
    */
   const val EnterMillis: Int = 80
+
   // Exit fade is short — the view has already settled and the popup stays alive
   // until the exit transition finishes, so a longer spec would just stall
   // the next open.
   const val ExitMillis: Int = 110
+
   // "Grow from the center with a spring": the panel starts much smaller, flies
   // through 1f with visible overshoot and settles back — a bouncy pop.
   const val EnterFromScale: Float = 0.62f
   const val ExitToScale: Float = 0.85f
+
   /**
    * Under-damped, medium-soft spring for the enter scale. The bounce has to be
    * readable on a ~200dp panel: a short 0.14 travel (the old 0.86 start) kept
@@ -219,19 +228,21 @@ internal fun ClawGlassMenu(
         launch {
           alpha.animateTo(
             targetValue = 1f,
-            animationSpec = tween(
-              durationMillis = ClawGlassMenuDefaults.EnterMillis,
-              easing = LinearOutSlowInEasing,
-            ),
+            animationSpec =
+              tween(
+                durationMillis = ClawGlassMenuDefaults.EnterMillis,
+                easing = LinearOutSlowInEasing,
+              ),
           )
         }
         launch {
           scale.animateTo(
             targetValue = 1f,
-            animationSpec = spring(
-              dampingRatio = ClawGlassMenuDefaults.EnterSpringDamping,
-              stiffness = ClawGlassMenuDefaults.EnterSpringStiffness,
-            ),
+            animationSpec =
+              spring(
+                dampingRatio = ClawGlassMenuDefaults.EnterSpringDamping,
+                stiffness = ClawGlassMenuDefaults.EnterSpringStiffness,
+              ),
           )
         }
       }
@@ -240,19 +251,21 @@ internal fun ClawGlassMenu(
         launch {
           alpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(
-              durationMillis = ClawGlassMenuDefaults.ExitMillis,
-              easing = LinearOutSlowInEasing,
-            ),
+            animationSpec =
+              tween(
+                durationMillis = ClawGlassMenuDefaults.ExitMillis,
+                easing = LinearOutSlowInEasing,
+              ),
           )
         }
         launch {
           scale.animateTo(
             targetValue = ClawGlassMenuDefaults.ExitToScale,
-            animationSpec = tween(
-              durationMillis = ClawGlassMenuDefaults.ExitMillis,
-              easing = LinearOutSlowInEasing,
-            ),
+            animationSpec =
+              tween(
+                durationMillis = ClawGlassMenuDefaults.ExitMillis,
+                easing = LinearOutSlowInEasing,
+              ),
           )
         }
       }
@@ -329,12 +342,13 @@ internal fun ClawGlassSurface(
   val backdrop = hazeState ?: LocalClawHazeState.current
   val shape = RoundedCornerShape(cornerRadius)
   val fill = if (dark) colors.surfaceRaised else Color.White
-  val blurStyle = rememberClawGlassBlurStyle(
-    dark = dark,
-    fill = fill,
-    backdropBase = colors.canvas,
-    progressive = progressive,
-  )
+  val blurStyle =
+    rememberClawGlassBlurStyle(
+      dark = dark,
+      fill = fill,
+      backdropBase = colors.canvas,
+      progressive = progressive,
+    )
 
   Box(
     modifier =
@@ -354,8 +368,7 @@ internal fun ClawGlassSurface(
                 style = blurStyle,
               )
           },
-        )
-        .clawGlassEdge(cornerRadius = cornerRadius, dark = dark)
+        ).clawGlassEdge(cornerRadius = cornerRadius, dark = dark)
         .padding(contentPadding),
     content = content,
   )
@@ -617,7 +630,7 @@ private class ClawGlassMenuPositionProvider(
           } else {
             anchorBounds.right - popupContentSize.width
           }
-          ) + offsetX
+        ) + offsetX
     }
 
     var y = anchorBounds.bottom + offsetY

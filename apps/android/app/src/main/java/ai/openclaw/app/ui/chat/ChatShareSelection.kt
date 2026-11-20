@@ -85,8 +85,7 @@ internal fun chatShareableMessage(item: ChatTimelineItem): ChatMessage? {
 }
 
 /** Server-side transcript id of a shareable row, or null when the row cannot be shared. */
-internal fun chatShareableEntryId(item: ChatTimelineItem): String? =
-  chatShareableMessage(item)?.entryId
+internal fun chatShareableEntryId(item: ChatTimelineItem): String? = chatShareableMessage(item)?.entryId
 
 /** Selectable bubbles in conversation order (oldest first), one entry per message id. */
 internal fun chatShareableMessages(items: List<ChatTimelineItem>): List<ChatMessage> =

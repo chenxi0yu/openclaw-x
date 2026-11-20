@@ -66,6 +66,7 @@ internal object ClawCircularButtonDefaults {
  * highlight gradient adds the "raised" feel. No RenderEffect / hazeBlur —
  * those crash `libhwui` on emulators and aren't worth it for a 48dp target.
  */
+
 /**
  * Raised circular button with a soft glass-look background.
  */
@@ -102,8 +103,7 @@ internal fun ClawCircularIconButton(
           ambientColor = ambientShadow,
           spotColor = spotShadow,
           clip = false,
-        )
-        .clip(CircleShape)
+        ).clip(CircleShape)
         .clawLiquidButton(backdrop, surface, dark)
         .then(
           if (enabled) {
@@ -111,9 +111,10 @@ internal fun ClawCircularIconButton(
               if (haptic) haptics.tap()
               onClick()
             }
-          } else Modifier,
-        )
-        .semantics {
+          } else {
+            Modifier
+          },
+        ).semantics {
           role = Role.Button
           this.contentDescription = contentDescription
         }
@@ -266,23 +267,19 @@ internal fun ClawTurnTopPill(
           ambientColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.16f),
           spotColor = Color.Black.copy(alpha = if (dark) 0.58f else 0.30f),
           clip = false,
-        )
-        .clip(shape)
+        ).clip(shape)
         .clawLiquidButton(
           backdrop = backdrop,
           surface = colors.surfaceRaised,
           dark = dark,
           blurRadius = glassBlur,
-        )
-        .clickable(role = Role.Button) {
+        ).clickable(role = Role.Button) {
           haptics.tap()
           onClick()
-        }
-        .semantics {
+        }.semantics {
           role = Role.Button
           contentDescription = label
-        }
-        .then(pressDrag.modifier)
+        }.then(pressDrag.modifier)
         .then(pressDrag.gestureModifier)
         .padding(horizontal = 13.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -338,8 +335,7 @@ internal fun ClawCapsuleIconButton(
           ambientColor = ambientShadow,
           spotColor = spotShadow,
           clip = false,
-        )
-        .clip(pillShape)
+        ).clip(pillShape)
         .clawLiquidButton(backdrop, surface, dark)
         .then(pressDrag.modifier)
         .then(pressDrag.gestureModifier),
@@ -358,9 +354,10 @@ internal fun ClawCapsuleIconButton(
                 haptics.tap()
                 onLeftClick()
               }
-            } else Modifier,
-          )
-          .semantics {
+            } else {
+              Modifier
+            },
+          ).semantics {
             role = Role.Button
             contentDescription = leftContentDescription
           },
@@ -386,9 +383,10 @@ internal fun ClawCapsuleIconButton(
                 haptics.tap()
                 onRightClick()
               }
-            } else Modifier,
-          )
-          .semantics {
+            } else {
+              Modifier
+            },
+          ).semantics {
             role = Role.Button
             contentDescription = rightContentDescription
           },

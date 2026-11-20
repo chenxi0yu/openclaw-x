@@ -5,17 +5,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeSourceSelection
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -49,9 +43,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -63,9 +57,15 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeSourceSelection
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /**
  * Same-layer morphing menu: one piece of glass grows out of the header's
@@ -159,9 +159,6 @@ internal class ClawMorphMenuState {
    * Menus that notice it land without overshoot instead.
    */
   var smoothExpansion: Boolean = false
-
-
-
 
   /**
    * Exit recoil, driven by the overlay and read by the trigger. It cannot live
@@ -277,7 +274,9 @@ internal fun rememberClawMorphMenuState(): ClawMorphMenuState = remember { ClawM
  * the trigger is a plain object, so a `ChatScreen`-level menu can hand its
  * capsule a trigger without threading anchors and flags through every layer.
  */
-internal class ClawMorphTrigger internal constructor(val state: ClawMorphMenuState) {
+internal class ClawMorphTrigger internal constructor(
+  val state: ClawMorphMenuState,
+) {
   /** This control's bounds in root coordinates: the morph's collapsed shape. */
   var anchor by mutableStateOf<Rect?>(null)
     private set
@@ -296,7 +295,8 @@ internal class ClawMorphTrigger internal constructor(val state: ClawMorphMenuSta
         return@onGloballyPositioned
       }
       val topLeft = host.localPositionOf(coords, Offset.Zero)
-      anchor = Rect(
+      anchor =
+        Rect(
           topLeft,
           Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
         )
@@ -379,8 +379,7 @@ internal fun clawMorphTrigger(host: ClawMorphMenuState?): ClawMorphTrigger {
 }
 
 @Composable
-internal fun rememberClawMorphTrigger(state: ClawMorphMenuState): ClawMorphTrigger =
-  remember(state) { ClawMorphTrigger(state) }
+internal fun rememberClawMorphTrigger(state: ClawMorphMenuState): ClawMorphTrigger = remember(state) { ClawMorphTrigger(state) }
 
 /**
  * Pane-wide overlay host for a morph menu. Render from a root-level overlay slot
@@ -438,7 +437,6 @@ internal fun ClawMorphMenuOverlay(
       launch {
         settleBounce.animateTo(1f, spring(dampingRatio = 0.77f, stiffness = 420f))
       }
-
     } else if (hasOpened) {
       val exitEasing = CubicBezierEasing(0.0f, 0.0f, 0.0f, 1.0f)
       launch {
@@ -512,7 +510,6 @@ internal fun ClawMorphMenuOverlay(
       }
       ClawMorphMenuGlass(
         anchor = anchor,
-
         state = state,
         fraction = fraction.value,
         originProgress = originProgress.value,
@@ -529,7 +526,6 @@ internal fun ClawMorphMenuOverlay(
 @Composable
 private fun ClawMorphMenuGlass(
   anchor: Rect,
-
   state: ClawMorphMenuState,
   fraction: Float,
   originProgress: Float,
@@ -630,7 +626,8 @@ private fun ClawMorphMenuGlass(
             // sample; a little additive white lifts it back without making the
             // surface more opaque.
             HazeColorEffect.tint(
-              androidx.compose.ui.graphics.Color.White.copy(alpha = if (dark) 0.03f else 0.07f),
+              androidx.compose.ui.graphics.Color.White
+                .copy(alpha = if (dark) 0.03f else 0.07f),
               androidx.compose.ui.graphics.BlendMode.Plus,
             ),
           ),
@@ -655,8 +652,7 @@ private fun ClawMorphMenuGlass(
             (anchor.left + pivotX * (anchor.width - width.toPx())).roundToInt(),
             (anchor.top + pivotY * (anchor.height - height.toPx())).roundToInt(),
           )
-        }
-        .graphicsLayer {
+        }.graphicsLayer {
           val panelW = panelWidth.toPx()
           val targetH = targetHeight.toPx()
           // Anchor migration, zero at both ends: with the pivot pinned, this
@@ -685,8 +681,7 @@ private fun ClawMorphMenuGlass(
           } else {
             Modifier
           },
-        )
-        .size(width, height)
+        ).size(width, height)
         .clip(glassShape)
         .then(
           if (state.expanded) {
@@ -744,8 +739,7 @@ private fun ClawMorphMenuGlass(
             scaleX = contentScale
             scaleY = contentScale
             transformOrigin = TransformOrigin(0.5f, 0.5f)
-          }
-          .blur(contentBlur)
+          }.blur(contentBlur)
           .padding(vertical = 8.dp),
     ) {
       CompositionLocalProvider(

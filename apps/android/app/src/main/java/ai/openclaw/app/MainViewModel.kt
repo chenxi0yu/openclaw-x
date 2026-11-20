@@ -30,11 +30,6 @@ import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewayUpdateAvailableSummary
 import ai.openclaw.app.systemagent.SystemAgentChatState
-import ai.openclaw.app.update.AppUpdateCheck
-import ai.openclaw.app.update.AppUpdateRelease
-import ai.openclaw.app.update.AppUpdateSource
-import ai.openclaw.app.update.AppUpdateUiState
-import ai.openclaw.app.update.checkForAppUpdate
 import ai.openclaw.app.ui.GatewayConnectPlan
 import ai.openclaw.app.ui.GatewaySavedAuthAction
 import ai.openclaw.app.ui.SettingsRoute
@@ -46,6 +41,11 @@ import ai.openclaw.app.ui.chat.chatComposerTextDraftsFromSnapshot
 import ai.openclaw.app.ui.chat.matchesSession
 import ai.openclaw.app.ui.chat.shouldMigrateComposerDraft
 import ai.openclaw.app.ui.chat.toOutgoingAttachment
+import ai.openclaw.app.update.AppUpdateCheck
+import ai.openclaw.app.update.AppUpdateRelease
+import ai.openclaw.app.update.AppUpdateSource
+import ai.openclaw.app.update.AppUpdateUiState
+import ai.openclaw.app.update.checkForAppUpdate
 import ai.openclaw.app.voice.AndroidAudioInputSession
 import ai.openclaw.app.voice.AudioInputDeviceOption
 import ai.openclaw.app.voice.VoiceWakePreferences
@@ -619,6 +619,7 @@ class MainViewModel private constructor(
   val appearanceThemeFamily: StateFlow<AppearanceThemeFamily> = prefs.appearanceThemeFamily
   val appearanceAccentArgb: StateFlow<Long?> = prefs.appearanceAccentArgb
   val appearanceTextScale: StateFlow<Float> = prefs.appearanceTextScale
+  val appearanceProcessPreviewLines: StateFlow<Int> = prefs.appearanceProcessPreviewLines
   val hapticsEnabled: StateFlow<Boolean> = prefs.hapticsEnabled
   internal val appUpdateSource: StateFlow<AppUpdateSource> = prefs.appUpdateSource
   val appUpdateAutoCheck: StateFlow<Boolean> = prefs.appUpdateAutoCheck
@@ -681,6 +682,7 @@ class MainViewModel private constructor(
             appUpdatePromptMutable.value = outcome.release
             appUpdateMutable.update { it.copy(checking = false, result = outcome) }
           }
+
           else -> {
             if (automatic) {
               // Keep the last manual outcome visible; an automatic failure is not news.
@@ -696,6 +698,7 @@ class MainViewModel private constructor(
   fun dismissAppUpdate() {
     appUpdatePromptMutable.value = null
   }
+
   val voiceCaptureMode: StateFlow<VoiceCaptureMode> = runtimeState(initial = VoiceCaptureMode.Off) { it.voiceCaptureMode }
   val activeAudioInputDevicePreference: StateFlow<String?> =
     runtimeState(initial = null) { it.activeAudioInputDevicePreference }
@@ -814,8 +817,7 @@ class MainViewModel private constructor(
     runtimeRef.value?.setGatewayProfileAvatar(upload)
       ?: GatewayProfileWriteResult.Disconnected
 
-  internal suspend fun loadGatewayProfileAvatar(forceRefresh: Boolean = false): GatewayProfileAvatarImage? =
-    runtimeRef.value?.loadGatewayProfileAvatar(forceRefresh = forceRefresh)
+  internal suspend fun loadGatewayProfileAvatar(forceRefresh: Boolean = false): GatewayProfileAvatarImage? = runtimeRef.value?.loadGatewayProfileAvatar(forceRefresh = forceRefresh)
 
   fun setCameraEnabled(value: Boolean) {
     runtimeRef.value?.setCameraEnabled(value) ?: prefs.setCameraEnabled(value)
@@ -1413,6 +1415,10 @@ class MainViewModel private constructor(
     prefs.setAppearanceTextScale(scale)
   }
 
+  fun setAppearanceProcessPreviewLines(lines: Int) {
+    prefs.setAppearanceProcessPreviewLines(lines)
+  }
+
   val appearanceStartupPage: StateFlow<AppearanceStartupPage> = prefs.appearanceStartupPage
 
   /**
@@ -1603,8 +1609,7 @@ class MainViewModel private constructor(
   internal suspend fun deleteChatShare(id: String): SessionShareDeleteOutcome = ensureRuntime().deleteSessionShare(id)
 
   /** Whether the gateway rides a trusted reverse proxy (custom forward headers configured). */
-  internal fun gatewayProxyConfigured(stableId: String?): Boolean =
-    stableId != null && prefs.loadGatewayCustomHeaders(stableId).isNotEmpty()
+  internal fun gatewayProxyConfigured(stableId: String?): Boolean = stableId != null && prefs.loadGatewayCustomHeaders(stableId).isNotEmpty()
 
   fun refreshModelCatalog() {
     ensureRuntime().refreshModelCatalog()

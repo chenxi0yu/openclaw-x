@@ -35,7 +35,15 @@ class ToolTitleCarryOverTest {
   fun `backfills missing title from the live item stream`() {
     val carried = carryToolTitles(listOf(toolMessage("call-1")), mapOf("call-1" to "exec Run smoke test"))
 
-    assertEquals("exec Run smoke test", carried.single().content.single().toolActivity?.title)
+    assertEquals(
+      "exec Run smoke test",
+      carried
+        .single()
+        .content
+        .single()
+        .toolActivity
+        ?.title,
+    )
   }
 
   @Test
@@ -43,14 +51,30 @@ class ToolTitleCarryOverTest {
     val message = toolMessage("call-1", title = "exec From history")
     val carried = carryToolTitles(listOf(message), mapOf("call-1" to "exec Run smoke test"))
 
-    assertEquals("exec From history", carried.single().content.single().toolActivity?.title)
+    assertEquals(
+      "exec From history",
+      carried
+        .single()
+        .content
+        .single()
+        .toolActivity
+        ?.title,
+    )
   }
 
   @Test
   fun `blank titles are treated as missing`() {
     val carried = carryToolTitles(listOf(toolMessage("call-1", title = "  ")), mapOf("call-1" to "exec Run smoke test"))
 
-    assertEquals("exec Run smoke test", carried.single().content.single().toolActivity?.title)
+    assertEquals(
+      "exec Run smoke test",
+      carried
+        .single()
+        .content
+        .single()
+        .toolActivity
+        ?.title,
+    )
   }
 
   @Test
@@ -83,7 +107,14 @@ class ToolTitleCarryOverTest {
     val carried = carryToolTitles(messages, mapOf("call-1" to "exec Run smoke test"))
 
     assertSame(messages, carried)
-    assertNull(carried.single().content.single().toolActivity?.title)
+    assertNull(
+      carried
+        .single()
+        .content
+        .single()
+        .toolActivity
+        ?.title,
+    )
   }
 
   @Test
@@ -100,7 +131,12 @@ class ToolTitleCarryOverTest {
     assertEquals(mapOf("call-1" to "exec Run smoke test"), titles)
     assertEquals(
       "exec Run smoke test",
-      carryToolTitles(listOf(toolMessage("call-1")), titles).single().content.single().toolActivity?.title,
+      carryToolTitles(listOf(toolMessage("call-1")), titles)
+        .single()
+        .content
+        .single()
+        .toolActivity
+        ?.title,
     )
   }
 }

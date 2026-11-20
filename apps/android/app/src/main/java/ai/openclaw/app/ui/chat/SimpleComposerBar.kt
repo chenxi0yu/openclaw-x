@@ -14,14 +14,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore as MiuixExpandMore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -38,24 +33,28 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.TransformOrigin
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.HazeState
@@ -64,6 +63,7 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add as MiuixAdd
+import top.yukonga.miuix.kmp.icon.extended.ExpandMore as MiuixExpandMore
 
 internal val SimpleComposerBarHeight = 48.dp
 private val SimpleComposerExpandButtonSize = 34.dp
@@ -137,156 +137,159 @@ internal fun SimpleComposerBar(
       animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
       label = "simpleComposerHeight",
     )
-  val plusInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+  val plusInteraction =
+    remember {
+      androidx.compose.foundation.interaction
+        .MutableInteractionSource()
+    }
   val openMenuWithTap: () -> Unit = {
     haptics.tap()
     onOpenMenu()
   }
 
   Box(modifier = modifier.fillMaxWidth()) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    // Bottom-pinned: the disc and the send target keep the screen-side edge
-    // while the capsule above them grows upward with the text.
-    verticalAlignment = Alignment.Bottom,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Box(
-      modifier =
-        Modifier
-          // Same position in the chain as the header capsule: the trigger
-          // modifier must wrap the disc's own drawing, so it is applied before
-          // the size, shadow, clip and glass.
-          .zIndex(1f)
-          .then(plusTriggerModifier)
-          .clawPressDrag(plusPress)
-          .size(SimpleComposerBarHeight)
-          .shadow(elevation = 8.dp, shape = CircleShape, ambientColor = ambientShadow, spotColor = spotShadow, clip = false)
-          .clip(CircleShape)
-          .simpleComposerGlass(shape = CircleShape, cornerRadius = 24.dp, hazeState = hazeState)
-          .then(plusPress.modifier)
-          .then(plusPress.gestureModifier)
-          .clickable(
-            interactionSource = plusInteraction,
-            indication = null,
-            role = Role.Button,
-            onClick = openMenuWithTap,
-          )
-          .semantics {
-            role = Role.Button
-            contentDescription = nativeString("Add attachment")
-          },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        imageVector = MiuixIcons.Medium.MiuixAdd,
-        contentDescription = null,
-        tint = colors.text,
-        modifier = Modifier.size(22.dp),
-      )
-    }
-
     Row(
-      modifier =
-        Modifier
-          .weight(1f)
-          .height(barHeight)
-          .clawPressDrag(capsulePress)
-          .shadow(elevation = 8.dp, shape = capsuleShape, ambientColor = ambientShadow, spotColor = spotShadow, clip = false)
-          .clip(capsuleShape)
-          .simpleComposerGlass(shape = capsuleShape, cornerRadius = 24.dp, hazeState = hazeState)
-          .then(capsulePress.modifier)
-          .then(capsulePress.gestureModifier),
+      modifier = Modifier.fillMaxWidth(),
+      // Bottom-pinned: the disc and the send target keep the screen-side edge
+      // while the capsule above them grows upward with the text.
       verticalAlignment = Alignment.Bottom,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Box(
-        modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 18.dp, top = 12.dp, bottom = 12.dp),
-        contentAlignment = Alignment.TopStart,
+        modifier =
+          Modifier
+            // Same position in the chain as the header capsule: the trigger
+            // modifier must wrap the disc's own drawing, so it is applied before
+            // the size, shadow, clip and glass.
+            .zIndex(1f)
+            .then(plusTriggerModifier)
+            .clawPressDrag(plusPress)
+            .size(SimpleComposerBarHeight)
+            .shadow(elevation = 8.dp, shape = CircleShape, ambientColor = ambientShadow, spotColor = spotShadow, clip = false)
+            .clip(CircleShape)
+            .simpleComposerGlass(shape = CircleShape, cornerRadius = 24.dp, hazeState = hazeState)
+            .then(plusPress.modifier)
+            .then(plusPress.gestureModifier)
+            .clickable(
+              interactionSource = plusInteraction,
+              indication = null,
+              role = Role.Button,
+              onClick = openMenuWithTap,
+            ).semantics {
+              role = Role.Button
+              contentDescription = nativeString("Add attachment")
+            },
+        contentAlignment = Alignment.Center,
       ) {
-        if (value.isEmpty()) {
-          if (gatewayConnecting) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 1.8.dp,
-                color = colors.textMuted,
-              )
+        Icon(
+          imageVector = MiuixIcons.Medium.MiuixAdd,
+          contentDescription = null,
+          tint = colors.text,
+          modifier = Modifier.size(22.dp),
+        )
+      }
+
+      Row(
+        modifier =
+          Modifier
+            .weight(1f)
+            .height(barHeight)
+            .clawPressDrag(capsulePress)
+            .shadow(elevation = 8.dp, shape = capsuleShape, ambientColor = ambientShadow, spotColor = spotShadow, clip = false)
+            .clip(capsuleShape)
+            .simpleComposerGlass(shape = capsuleShape, cornerRadius = 24.dp, hazeState = hazeState)
+            .then(capsulePress.modifier)
+            .then(capsulePress.gestureModifier),
+        verticalAlignment = Alignment.Bottom,
+      ) {
+        Box(
+          modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 18.dp, top = 12.dp, bottom = 12.dp),
+          contentAlignment = Alignment.TopStart,
+        ) {
+          if (value.isEmpty()) {
+            if (gatewayConnecting) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(14.dp),
+                  strokeWidth = 1.8.dp,
+                  color = colors.textMuted,
+                )
+                Text(
+                  text = nativeString("Connecting…"),
+                  style = draftStyle,
+                  color = colors.textMuted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            } else {
               Text(
-                text = nativeString("Connecting…"),
+                text = nativeString("Message OpenClaw"),
                 style = draftStyle,
                 color = colors.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
             }
-          } else {
-            Text(
-              text = nativeString("Message OpenClaw"),
-              style = draftStyle,
-              color = colors.textMuted,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
           }
+          ChatComposerEditText(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = inputEnabled,
+            textStyle = draftStyle.copy(color = colors.text),
+            cursorColor = colors.primary,
+            sendEnabled = sendEnabled,
+            onSend = onSend,
+            focusRequestId = focusRequestId,
+            gravityCenterVertical = false,
+            onLineCountChanged = { count -> lineCount = count.coerceAtLeast(1) },
+            modifier = Modifier.fillMaxSize(),
+          )
         }
-        ChatComposerEditText(
-          value = value,
-          onValueChange = onValueChange,
-          enabled = inputEnabled,
-          textStyle = draftStyle.copy(color = colors.text),
-          cursorColor = colors.primary,
-          sendEnabled = sendEnabled,
-          onSend = onSend,
-          focusRequestId = focusRequestId,
-          gravityCenterVertical = false,
-          onLineCountChanged = { count -> lineCount = count.coerceAtLeast(1) },
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
-      // One column owns the right edge: the expand control reveals against the
-      // capsule's top edge while the send target stays pinned to the bottom, so
-      // a growing bar never squeezes the send button.
-      Box(modifier = Modifier.fillMaxHeight().width(SimpleComposerBarHeight)) {
-        SimpleComposerExpandControl(
-          visible = showExpand,
-          onClick = {
-            haptics.tap()
-            onExpandEditor()
-          },
-          modifier = Modifier.align(Alignment.TopCenter),
-        )
-        Box(
-          modifier = Modifier.align(Alignment.BottomCenter).size(SimpleComposerBarHeight),
-          contentAlignment = Alignment.Center,
-        ) {
-          if (talkActive) {
-            // Talk can be started elsewhere; the simple bar has no dedicated mic,
-            // but an active session must still be endable here.
-            LiveTalkButton(active = true, onClick = onToggleTalk)
-          } else {
-            ChatComposerPrimaryActionSlot(
-              action =
-                resolveChatComposerPrimaryAction(
-                  talkActive = false,
-                  runActive = runActive,
-                  sendInFlight = sendInFlight,
-                  hasContent = hasContent,
-                  liveTalkVisible = false,
-                ),
-              sendEnabled = inputEnabled && sendEnabled,
-              onSend = onSend,
-              onAbort = onAbort,
-              onToggleTalk = onToggleTalk,
-              modifier = Modifier.size(ClawTheme.spacing.touchTarget),
-            )
+        // One column owns the right edge: the expand control reveals against the
+        // capsule's top edge while the send target stays pinned to the bottom, so
+        // a growing bar never squeezes the send button.
+        Box(modifier = Modifier.fillMaxHeight().width(SimpleComposerBarHeight)) {
+          SimpleComposerExpandControl(
+            visible = showExpand,
+            onClick = {
+              haptics.tap()
+              onExpandEditor()
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+          )
+          Box(
+            modifier = Modifier.align(Alignment.BottomCenter).size(SimpleComposerBarHeight),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (talkActive) {
+              // Talk can be started elsewhere; the simple bar has no dedicated mic,
+              // but an active session must still be endable here.
+              LiveTalkButton(active = true, onClick = onToggleTalk)
+            } else {
+              ChatComposerPrimaryActionSlot(
+                action =
+                  resolveChatComposerPrimaryAction(
+                    talkActive = false,
+                    runActive = runActive,
+                    sendInFlight = sendInFlight,
+                    hasContent = hasContent,
+                    liveTalkVisible = false,
+                  ),
+                sendEnabled = inputEnabled && sendEnabled,
+                onSend = onSend,
+                onAbort = onAbort,
+                onToggleTalk = onToggleTalk,
+                modifier = Modifier.size(ClawTheme.spacing.touchTarget),
+              )
+            }
           }
         }
       }
     }
-  }
   }
 }
 
@@ -329,8 +332,7 @@ private fun SimpleComposerExpandControl(
             indication = null,
             role = Role.Button,
             onClick = onClick,
-          )
-          .semantics {
+          ).semantics {
             role = Role.Button
             contentDescription = nativeString("Expand input")
           },

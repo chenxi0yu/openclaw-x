@@ -59,15 +59,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeState
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val AnnotationRed = Color(0xFFE5322D)
 private const val AnnotationMaxZoom = 4f
 
-private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+private fun lerp(
+  a: Float,
+  b: Float,
+  t: Float,
+): Float = a + (b - a) * t
 
-private fun lerpRect(a: Rect, b: Rect, t: Float): Rect =
+private fun lerpRect(
+  a: Rect,
+  b: Rect,
+  t: Float,
+): Rect =
   Rect(
     left = lerp(a.left, b.left, t),
     top = lerp(a.top, b.top, t),
@@ -76,7 +84,10 @@ private fun lerpRect(a: Rect, b: Rect, t: Float): Rect =
   )
 
 /** Largest rect inside [area] that keeps the bitmap's aspect ratio, centered. */
-private fun fitRect(area: Rect, bitmap: ImageBitmap): Rect {
+private fun fitRect(
+  area: Rect,
+  bitmap: ImageBitmap,
+): Rect {
   val ratio = bitmap.width.toFloat() / bitmap.height.toFloat()
   var width = area.width
   var height = width / ratio

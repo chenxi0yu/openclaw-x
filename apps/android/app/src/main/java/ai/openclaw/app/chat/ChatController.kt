@@ -1,11 +1,11 @@
 package ai.openclaw.app.chat
 
 import ai.openclaw.app.GatewayModelSummary
+import ai.openclaw.app.chat.CachedImage
 import ai.openclaw.app.gateway.ChatSendAck
 import ai.openclaw.app.gateway.GatewayLoadedImage
 import ai.openclaw.app.gateway.GatewayLoadedMedia
 import ai.openclaw.app.gateway.GatewayMediaKind
-import ai.openclaw.app.chat.CachedImage
 import ai.openclaw.app.gateway.GatewayRequestDefinitiveFailure
 import ai.openclaw.app.gateway.GatewayRequestNotEnqueued
 import ai.openclaw.app.gateway.GatewayRequestOutcomeUnknown
@@ -79,6 +79,7 @@ private const val WEAR_AGENT_PULSE_SWARM_MAX_ROWS = 1_000
 private const val WEAR_AGENT_PULSE_SWARM_FETCH_LIMIT = WEAR_AGENT_PULSE_SWARM_MAX_ROWS + 1
 private const val WEAR_AGENT_PULSE_DIRECT_CHILDREN_GROUP = "__wear_agent_pulse_direct_children__"
 private const val SUBAGENT_ACTIVITY_RETENTION_MS = 60_000L
+
 // Gateway titles only ride the live item stream. Keep a bounded per-session copy so
 // the persisted row that replaces the live row keeps the human title, not the command.
 private const val MAX_LIVE_TOOL_TITLES_PER_SESSION = 200
@@ -287,20 +288,22 @@ class ChatController internal constructor(
     val normalizedArtifactId = artifactId.trim().takeIf(String::isNotEmpty) ?: return null
     val sessionKey = normalizeRequestedSessionKey(_sessionKey.value)
     val gatewayId = currentCacheScope()?.gatewayId
-    val source = normalizedArtifactId.removePrefix(INBOUND_MEDIA_IMAGE_PREFIX).takeIf {
-      it != normalizedArtifactId
-    }
+    val source =
+      normalizedArtifactId.removePrefix(INBOUND_MEDIA_IMAGE_PREFIX).takeIf {
+        it != normalizedArtifactId
+      }
     if (gatewayId != null && source != null) {
       transcriptCache?.loadImage(gatewayId, source)?.let { cached ->
         return GatewayLoadedImage(cached.bytes, cached.mimeType)
       }
     }
-    val loaded = loadGatewayImageArtifact(
-      gatewayId,
-      sessionKey,
-      resolveAgentIdForSessionKey(sessionKey),
-      normalizedArtifactId,
-    )
+    val loaded =
+      loadGatewayImageArtifact(
+        gatewayId,
+        sessionKey,
+        resolveAgentIdForSessionKey(sessionKey),
+        normalizedArtifactId,
+      )
     if (gatewayId != null && source != null && loaded != null) {
       transcriptCache?.saveImage(gatewayId, source, CachedImage(loaded.bytes, loaded.mimeType))
     }
@@ -656,6 +659,7 @@ class ChatController internal constructor(
   // observed by the chat header so the draft reads as a fresh conversation.
   private val pendingLocalNewChat = MutableStateFlow(false)
   val localNewChatDraft: StateFlow<Boolean> = pendingLocalNewChat.asStateFlow()
+  private var lastCreatedInitialRunId: String? = null
 
   private fun projectLocalSessionTitles(
     entries: List<ChatSessionEntry>,
@@ -907,6 +911,7 @@ class ChatController internal constructor(
   private val disconnectedPendingRunIds = mutableSetOf<String>()
   private val timedOutRunIds = ConcurrentHashMap.newKeySet<String>()
   private val terminalWithoutReplyRunIds = ConcurrentHashMap.newKeySet<String>()
+
   // Terminal arrives before the canonical history snapshot. Keep the live answer
   // mounted through that handoff so the completion label cannot precede the text.
   private val terminalHistoryPendingRunIds = ConcurrentHashMap.newKeySet<String>()
@@ -1610,12 +1615,17 @@ class ChatController internal constructor(
     val result = requestGateway("sessions.groups.list", "{}")
     val groups =
       runCatching {
-        Json.parseToJsonElement(result)
+        Json
+          .parseToJsonElement(result)
           .jsonObject["groups"]
           ?.jsonArray
           .orEmpty()
           .mapNotNull { element ->
-            element.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+            element.jsonObject["name"]
+              ?.jsonPrimitive
+              ?.contentOrNull
+              ?.trim()
+              ?.takeIf(String::isNotEmpty)
           }
       }.getOrDefault(emptyList())
     return groups
@@ -2708,6 +2718,10 @@ class ChatController internal constructor(
   suspend fun startNewChatAwait(
     worktree: Boolean = false,
     catalogId: String? = null,
+    initialMessage: String? = null,
+    initialThinkingLevel: String? = null,
+    initialAttachments: List<OutgoingAttachment> = emptyList(),
+    initialIdempotencyKey: String? = null,
   ): String? {
     val createContext = currentCoroutineContext()
     createContext.ensureActive()
@@ -2728,6 +2742,9 @@ class ChatController internal constructor(
     }
     if (!_isCreatingSession.compareAndSet(false, true)) {
       return null
+    }
+    synchronized(gatewayScopeApplyLock) {
+      lastCreatedInitialRunId = null
     }
     val lease = captureRequestLease(createGatewayScope)
 
@@ -2768,6 +2785,33 @@ class ChatController internal constructor(
       val params =
         buildJsonObject {
           put("agentId", JsonPrimitive(ownerAgentId))
+          initialMessage
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let { put("message", JsonPrimitive(it)) }
+          initialThinkingLevel
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let { put("thinkingLevel", JsonPrimitive(it)) }
+          initialIdempotencyKey
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let { put("idempotencyKey", JsonPrimitive(it)) }
+          if (initialAttachments.isNotEmpty()) {
+            put(
+              "attachments",
+              JsonArray(
+                initialAttachments.map { attachment ->
+                  buildJsonObject {
+                    put("type", JsonPrimitive(attachment.type))
+                    put("mimeType", JsonPrimitive(attachment.mimeType))
+                    put("fileName", JsonPrimitive(attachment.fileName))
+                    put("content", JsonPrimitive(attachment.base64))
+                  }
+                },
+              ),
+            )
+          }
           if (normalizedCatalogId != null) {
             put("catalogId", JsonPrimitive(normalizedCatalogId))
           } else {
@@ -2785,9 +2829,22 @@ class ChatController internal constructor(
         }
       val res = requestSessionCreate(createGatewayScope, params, lease)
       val createdKey = parseCreatedSessionKey(json, res) ?: parentKey
+      val initialRunId =
+        if (initialMessage != null) {
+          runCatching {
+            json
+              .parseToJsonElement(res)
+              .jsonObject["runId"]
+              ?.jsonPrimitive
+              ?.contentOrNull
+          }.getOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        } else {
+          null
+        }
       // A plain New is a draft: keep its empty row out of the session list until the
       // first turn actually exists. Catalog continuations start from an existing thread.
-      val isDraftSession = normalizedCatalogId == null && createdKey != parentKey
+      val isDraftSession =
+        initialMessage == null && normalizedCatalogId == null && createdKey != parentKey
       val generation =
         applyIfCurrent {
           createContext.ensureActive()
@@ -2798,7 +2855,14 @@ class ChatController internal constructor(
             rememberSelection = true,
           )
         } ?: return null
-      bootstrap(sessionKey = createdKey, generation = generation).await()
+      synchronized(gatewayScopeApplyLock) {
+        lastCreatedInitialRunId = initialRunId
+      }
+      if (initialMessage == null) {
+        bootstrap(sessionKey = createdKey, generation = generation).await()
+      } else {
+        bootstrap(sessionKey = createdKey, generation = generation)
+      }
       synchronized(gatewayScopeApplyLock) { pendingLocalNewChat.value = false }
       createdKey
     } catch (err: CancellationException) {
@@ -3595,29 +3659,68 @@ class ChatController internal constructor(
     expectedOwner: ChatComposerOwner?,
     idempotencyKey: String? = null,
   ): Boolean {
-    // A local New-chat draft has no session yet, so this send creates it. Creating moves the
-    // UI with the draft, which means the owner captured for the draft no longer equals the
-    // owner of the created key — comparing it afterwards would reject the first message of
-    // every new chat. The comparison still runs against the pre-create key, which is what
-    // catches a chat switch racing this send.
-    val draftSessionCreated =
-      if (pendingLocalNewChat.value) {
-        if (expectedOwner != null && !isCurrentComposerOwner(expectedOwner)) return false
-        pendingLocalNewChat.value = false
-        if (startNewChatAwait() == null) {
-          // The draft outlived a failed create; the composer restores the text on `false`.
-          pendingLocalNewChat.value = true
-          return false
-        }
-        true
-      } else {
-        false
-      }
     val sendCacheScope = currentCacheScope()
     val sendGatewayId = sendCacheScope?.gatewayId
     val sendSelectionGeneration = chatSelectionGeneration.value
     val trimmed = message.trim()
     if (trimmed.isEmpty() && attachments.isEmpty()) return false
+    val text = if (trimmed.isEmpty() && attachments.isNotEmpty()) "See attached." else trimmed
+
+    // A local New-chat draft submits its first turn as part of sessions.create. This keeps
+    // creation, admission, and the optimistic bubble on one owner boundary instead of
+    // waiting for an empty session's history bootstrap before sending the message.
+    val draftSessionCreated =
+      if (pendingLocalNewChat.value) {
+        if (expectedOwner != null && !isCurrentComposerOwner(expectedOwner)) return false
+        if (!waitForPendingSessionSettings(_sessionKey.value)) return false
+        if (chatModelSendBlocked(_healthOk.value, _selectedModelRef.value, _modelCatalog.value)) {
+          return false
+        }
+        val initialThinking =
+          if (thinkingSupportedForCurrentSelection()) normalizeThinking(thinkingLevel) else "off"
+        val initialIdempotencyKey = idempotencyKey ?: UUID.randomUUID().toString()
+        if (
+          startNewChatAwait(
+            initialMessage = text,
+            initialThinkingLevel = initialThinking,
+            initialAttachments = attachments,
+            initialIdempotencyKey = initialIdempotencyKey,
+          ) == null
+        ) {
+          // The draft outlived a failed create; the composer restores the text on `false`.
+          pendingLocalNewChat.value = true
+          return false
+        }
+        val initialRunId =
+          synchronized(gatewayScopeApplyLock) {
+            lastCreatedInitialRunId.also { lastCreatedInitialRunId = null }
+          }
+        if (initialRunId != null) {
+          val createdOwner =
+            resolveChatComposerOwner(
+              gatewayStableId = sendGatewayId,
+              gatewayDefaultAgentId = _sessionOwnerAgentId.value ?: effectiveDefaultAgentId(),
+              sessionKey = _sessionKey.value,
+              mainSessionKey = appliedMainSessionKey,
+            )
+          pendingRunProjectionsByRunId[initialRunId] =
+            PendingRunProjection(
+              owner = createdOwner,
+              runId = initialRunId,
+              optimisticMessage =
+                optimisticUserMessage(
+                  runId = initialRunId,
+                  text = text,
+                  attachments = attachments,
+                ),
+            )
+          projectPendingRun(initialRunId, allowOwnerTransition = true)
+          return true
+        }
+        true
+      } else {
+        false
+      }
     val sessionKey = _sessionKey.value
     val effectiveSessionKey = normalizeRequestedSessionKey(sessionKey)
     // Owner-aware UI sends must wait for Android's device-scoped main key. The legacy `main`
@@ -3658,8 +3761,6 @@ class ChatController internal constructor(
       } else {
         "off"
       }
-    val text = if (trimmed.isEmpty() && attachments.isNotEmpty()) "See attached." else trimmed
-
     // Every send is journaled before the composer clears or any network attempt can lose
     // ownership; the durable row is the single recovery owner across process death.
     val journaled =
@@ -3971,10 +4072,11 @@ class ChatController internal constructor(
   private fun projectPendingRun(
     runId: String,
     outcomeUnknown: Boolean = false,
+    allowOwnerTransition: Boolean = false,
   ) {
     synchronized(gatewayScopeApplyLock) {
       val projection = pendingRunProjectionsByRunId[runId] ?: return
-      if (projection.owner != currentChatComposerRoutingOwner()) {
+      if (!allowOwnerTransition && projection.owner != currentChatComposerRoutingOwner()) {
         unprojectPendingRun(runId)
         return
       }
@@ -6759,8 +6861,14 @@ class ChatController internal constructor(
           val messageText = parseAssistantMessageText(payload)
           val snapshotText = streamText ?: messageText
           when {
-            snapshotText != null -> updateStreamingAssistantText(runId, snapshotText)
-            replace && deltaText != null -> updateStreamingAssistantText(runId, deltaText)
+            snapshotText != null -> {
+              updateStreamingAssistantText(runId, snapshotText)
+            }
+
+            replace && deltaText != null -> {
+              updateStreamingAssistantText(runId, deltaText)
+            }
+
             !deltaText.isNullOrEmpty() -> {
               appendStreamingAssistantDelta(runId, deltaText)
             }
@@ -7695,12 +7803,12 @@ class ChatController internal constructor(
     livePhaseOwner = owner
     _livePhaseCheckpoints.value =
       _livePhaseCheckpoints.value +
-        ChatLivePhaseCheckpoint(
-          toolCallId = toolCallId,
-          textSnapshot = _streamingAssistantText.value.orEmpty(),
-          thinkingSnapshot = _streamingThinkingText.value.orEmpty(),
-          startedAtMs = startedAtMs,
-        )
+      ChatLivePhaseCheckpoint(
+        toolCallId = toolCallId,
+        textSnapshot = _streamingAssistantText.value.orEmpty(),
+        thinkingSnapshot = _streamingThinkingText.value.orEmpty(),
+        startedAtMs = startedAtMs,
+      )
   }
 
   private fun clearLivePhaseCheckpoints() {
@@ -9107,6 +9215,7 @@ private fun normalizeChatRunId(value: JsonElement?): String? =
     ?.takeIf(String::isNotEmpty)
 
 private const val CHAT_TOOL_DETAIL_MAX_CHARS = 600
+
 // 20k: a web_search envelope (8 hits × title/snippet × untrusted wrappers) is
 // several KB of JSON; the old 2k cap cut every envelope mid-array, so the
 // results card could never parse and every search fell back to raw text.
@@ -9166,20 +9275,19 @@ private fun toolPresentationArguments(args: JsonObject?): JsonObject? {
   val projected =
     buildJsonObject {
       listOf(
-          "command",
-          "cmd",
-          "path",
-          "filePath",
-          "query",
-          "url",
-          "target",
-          "description",
-          "markdown",
-          "action",
-          "name",
-          "proposal_id",
-        )
-        .forEach { key ->
+        "command",
+        "cmd",
+        "path",
+        "filePath",
+        "query",
+        "url",
+        "target",
+        "description",
+        "markdown",
+        "action",
+        "name",
+        "proposal_id",
+      ).forEach { key ->
         boundedToolText(args[key].asStringOrNull(), CHAT_TOOL_DETAIL_MAX_CHARS)?.let { put(key, JsonPrimitive(it)) }
       }
       (args["plan"] as? JsonArray)?.let { plan ->
@@ -9369,27 +9477,33 @@ internal fun parseChatMessageContents(
       ?: emptyList()
   val transcriptMedia = parseTranscriptMediaContents(obj)
   val metadataMedia =
-    metadata?.get("media").asArrayOrNull()?.mapNotNull { item ->
-      val media = item.asObjectOrNull() ?: return@mapNotNull null
-      val url = media["url"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
-      val mimeType = media["contentType"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
-      val type =
-        when {
-          media["kind"].asStringOrNull()?.equals("image", ignoreCase = true) == true ||
-            mimeType?.startsWith("image/", ignoreCase = true) == true -> "image"
-          mimeType?.startsWith("audio/", ignoreCase = true) == true -> "audio"
-          mimeType?.startsWith("video/", ignoreCase = true) == true -> "video"
-          else -> "file"
-        }
-      ChatMessageContent(
-        type = type,
-        mimeType = mimeType,
-        fileName = media["fileName"].asStringOrNull(),
-        sizeBytes = media["sizeBytes"].asLongOrNull(),
-        artifactId = if (type == "image") inboundImageArtifactId(url) else null,
-        url = url,
-      )
-    }.orEmpty()
+    metadata
+      ?.get("media")
+      .asArrayOrNull()
+      ?.mapNotNull { item ->
+        val media = item.asObjectOrNull() ?: return@mapNotNull null
+        val url = media["url"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        val mimeType = media["contentType"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        val type =
+          when {
+            media["kind"].asStringOrNull()?.equals("image", ignoreCase = true) == true ||
+              mimeType?.startsWith("image/", ignoreCase = true) == true -> "image"
+
+            mimeType?.startsWith("audio/", ignoreCase = true) == true -> "audio"
+
+            mimeType?.startsWith("video/", ignoreCase = true) == true -> "video"
+
+            else -> "file"
+          }
+        ChatMessageContent(
+          type = type,
+          mimeType = mimeType,
+          fileName = media["fileName"].asStringOrNull(),
+          sizeBytes = media["sizeBytes"].asLongOrNull(),
+          artifactId = if (type == "image") inboundImageArtifactId(url) else null,
+          url = url,
+        )
+      }.orEmpty()
   val mediaParts = (transcriptMedia + metadataMedia).distinctBy { "${it.type}|${it.mimeType}|${it.fileName}|${it.url}" }
   if (mediaParts.isEmpty()) return content
   return content +
@@ -9455,8 +9569,11 @@ private fun parseTranscriptMediaContents(obj: JsonObject): List<ChatMessageConte
       }
     val normalizedPath =
       path.trim().let { value ->
-        if (value.startsWith("media://", ignoreCase = true)) value
-        else value.removePrefix("./").let { "media://inbound/${it.removePrefix("media/inbound/")}" }
+        if (value.startsWith("media://", ignoreCase = true)) {
+          value
+        } else {
+          value.removePrefix("./").let { "media://inbound/${it.removePrefix("media/inbound/")}" }
+        }
       }
     ChatMessageContent(
       type = type,
@@ -9580,29 +9697,31 @@ private fun preserveReconciledMedia(
   val previousImages = previous.content.filter(::isImageContent).toMutableList()
   val previousAudio = previous.content.filter { it.mimeType?.startsWith("audio/") == true && it.durationMs != null }.toMutableList()
   if (previousImages.isEmpty() && previousAudio.isEmpty()) return incoming.content
-  return incoming.content.map { part ->
-    if (isImageContent(part) && previousImages.isNotEmpty()) {
-      val index =
-        previousImages.indexOfFirst { candidate ->
-          candidate.fileName == part.fileName || candidate.url == part.url
-        }.takeIf { it >= 0 } ?: 0
-      val candidate = previousImages.removeAt(index)
-      return@map part.copy(
-        base64 = part.base64 ?: candidate.base64,
-        artifactId = part.artifactId ?: candidate.artifactId,
-        url = part.url ?: candidate.url,
-        mimeType = part.mimeType ?: candidate.mimeType,
-        fileName = part.fileName ?: candidate.fileName,
-      )
+  return incoming.content
+    .map { part ->
+      if (isImageContent(part) && previousImages.isNotEmpty()) {
+        val index =
+          previousImages
+            .indexOfFirst { candidate ->
+              candidate.fileName == part.fileName || candidate.url == part.url
+            }.takeIf { it >= 0 } ?: 0
+        val candidate = previousImages.removeAt(index)
+        return@map part.copy(
+          base64 = part.base64 ?: candidate.base64,
+          artifactId = part.artifactId ?: candidate.artifactId,
+          url = part.url ?: candidate.url,
+          mimeType = part.mimeType ?: candidate.mimeType,
+          fileName = part.fileName ?: candidate.fileName,
+        )
+      }
+      if (part.mimeType?.startsWith("audio/") == true && part.durationMs == null && previousAudio.isNotEmpty()) {
+        val index = previousAudio.indexOfFirst { it.mimeType == part.mimeType && it.fileName == part.fileName }.takeIf { it >= 0 } ?: 0
+        return@map part.copy(durationMs = previousAudio.removeAt(index).durationMs)
+      }
+      part
+    }.let { merged ->
+      if (previousImages.isEmpty()) merged else merged + previousImages
     }
-    if (part.mimeType?.startsWith("audio/") == true && part.durationMs == null && previousAudio.isNotEmpty()) {
-      val index = previousAudio.indexOfFirst { it.mimeType == part.mimeType && it.fileName == part.fileName }.takeIf { it >= 0 } ?: 0
-      return@map part.copy(durationMs = previousAudio.removeAt(index).durationMs)
-    }
-    part
-  }.let { merged ->
-    if (previousImages.isEmpty()) merged else merged + previousImages
-  }
 }
 
 private fun preserveOptimisticAudioDuration(
@@ -9639,7 +9758,10 @@ internal fun mergeOptimisticMessages(
   val optimisticByIdempotency =
     optimistic
       .mapNotNull { message ->
-        message.idempotencyKey?.trim()?.takeIf(String::isNotEmpty)?.let { it to message }
+        message.idempotencyKey
+          ?.trim()
+          ?.takeIf(String::isNotEmpty)
+          ?.let { it to message }
       }.toMap()
   val enrichedIncoming =
     incoming.map { message ->
@@ -9653,8 +9775,7 @@ internal fun mergeOptimisticMessages(
                 message.role.trim().equals("user", ignoreCase = true) &&
                 chatMessageText(candidate) == chatMessageText(message) &&
                 candidate.content.any(::isImageContent)
-            }
-            .minByOrNull { candidate ->
+            }.minByOrNull { candidate ->
               kotlin.math.abs((candidate.timestampMs ?: 0L) - (message.timestampMs ?: 0L))
             }
       if (optimisticMessage == null) message else preserveOptimisticImages(message, optimisticMessage)
@@ -9687,10 +9808,11 @@ private fun preserveOptimisticImages(
     incoming.content.map { part ->
       if (!isImageContent(part) || remaining.isEmpty()) return@map part
       val index =
-        remaining.indexOfFirst { candidate ->
-          candidate.fileName == part.fileName &&
-            candidate.mimeType == part.mimeType
-        }.takeIf { it >= 0 } ?: 0
+        remaining
+          .indexOfFirst { candidate ->
+            candidate.fileName == part.fileName &&
+              candidate.mimeType == part.mimeType
+          }.takeIf { it >= 0 } ?: 0
       val candidate = remaining.removeAt(index)
       part.copy(
         base64 = part.base64 ?: candidate.base64,

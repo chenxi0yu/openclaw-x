@@ -54,8 +54,7 @@ internal fun ClawGlassTopBarButton(
         .clickable(enabled = enabled, role = Role.Button) {
           haptics.tap()
           onClick()
-        }
-        .semantics {
+        }.semantics {
           role = Role.Button
           this.contentDescription = contentDescription
         },
@@ -63,7 +62,8 @@ internal fun ClawGlassTopBarButton(
   ) {
     Box(
       modifier =
-        Modifier.matchParentSize()
+        Modifier
+          .matchParentSize()
           .graphicsLayer { alpha = chromeAlpha }
           .clip(CircleShape)
           .clawLiquidButton(backdrop, colors.surfaceRaised, dark)

@@ -1634,7 +1634,8 @@ class NodeRuntime private constructor(
         val selectable = _gatewayAgents.value.selectableAgents()
         val preferredAgentId =
           selectedChatAgentId?.takeIf { id -> selectable.any { it.id == id } }
-            ?: prefs.getLastChatAgentId(chatCacheGatewayId())
+            ?: prefs
+              .getLastChatAgentId(chatCacheGatewayId())
               ?.takeIf { id -> selectable.any { it.id == id } }
             ?: resolveAgentIdFromMainSessionKey(hello.mainSessionKey)
         val mainSessionKey = prepareMainSessionKey(preferredAgentId)
@@ -5525,7 +5526,9 @@ class NodeRuntime private constructor(
   internal suspend fun loadChatImageArtifact(artifactId: String) = chat.loadImageArtifact(artifactId)
 
   private sealed interface GatewayProfileFetch {
-    data class Success(val profile: GatewayProfile) : GatewayProfileFetch
+    data class Success(
+      val profile: GatewayProfile,
+    ) : GatewayProfileFetch
 
     data object Unsupported : GatewayProfileFetch
 
@@ -5533,7 +5536,9 @@ class NodeRuntime private constructor(
 
     data object Disconnected : GatewayProfileFetch
 
-    data class Failed(val message: String?) : GatewayProfileFetch
+    data class Failed(
+      val message: String?,
+    ) : GatewayProfileFetch
   }
 
   /** Loads the durable Gateway person profile, using a bounded local cache between refreshes. */
@@ -5622,15 +5627,20 @@ class NodeRuntime private constructor(
           fetched.image
         }
 
-        GatewayProfileAvatarFetchResult.NotFound -> null
+        GatewayProfileAvatarFetchResult.NotFound -> {
+          null
+        }
 
-        is GatewayProfileAvatarFetchResult.Failure -> cachedAvatar()
+        is GatewayProfileAvatarFetchResult.Failure -> {
+          cachedAvatar()
+        }
       }
     }
 
   internal suspend fun setGatewayProfileDisplayName(displayName: String?): GatewayProfileWriteResult {
-    val profile = (_gatewayProfile.value as? GatewayProfileState.Ready)?.profile
-      ?: return GatewayProfileWriteResult.Failed(null)
+    val profile =
+      (_gatewayProfile.value as? GatewayProfileState.Ready)?.profile
+        ?: return GatewayProfileWriteResult.Failed(null)
     if (!profile.canEdit && !operatorScopesAllowAdmin(_operatorScopes.value)) {
       return GatewayProfileWriteResult.Forbidden
     }
@@ -5643,8 +5653,9 @@ class NodeRuntime private constructor(
       }
     return try {
       val raw = requestGatewayData(scope, GatewayMethod.UsersSetDisplayName.rawValue, params.toString())
-      val updated = parseGatewaySelfProfile(json, raw, scope.stableId)
-        ?: return GatewayProfileWriteResult.Failed(null)
+      val updated =
+        parseGatewaySelfProfile(json, raw, scope.stableId)
+          ?: return GatewayProfileWriteResult.Failed(null)
       val merged = updated.copy(avatarRevision = profile.avatarRevision, canEdit = true)
       prefs.saveCachedGatewayProfile(merged.toCachedProfile(System.currentTimeMillis()))
       publishGatewayProfileIfCurrent(merged)
@@ -5657,8 +5668,9 @@ class NodeRuntime private constructor(
   }
 
   internal suspend fun setGatewayProfileAvatar(upload: GatewayProfileAvatarUpload): GatewayProfileWriteResult {
-    val profile = (_gatewayProfile.value as? GatewayProfileState.Ready)?.profile
-      ?: return GatewayProfileWriteResult.Failed(null)
+    val profile =
+      (_gatewayProfile.value as? GatewayProfileState.Ready)?.profile
+        ?: return GatewayProfileWriteResult.Failed(null)
     if (!profile.canEdit && !operatorScopesAllowAdmin(_operatorScopes.value)) {
       return GatewayProfileWriteResult.Forbidden
     }
@@ -5671,11 +5683,17 @@ class NodeRuntime private constructor(
       }
     return try {
       val raw = requestGatewayData(scope, GatewayMethod.UsersSetAvatar.rawValue, params.toString())
-      val updated = parseGatewaySelfProfile(json, raw, scope.stableId)
-        ?: return GatewayProfileWriteResult.Failed(null)
+      val updated =
+        parseGatewaySelfProfile(json, raw, scope.stableId)
+          ?: return GatewayProfileWriteResult.Failed(null)
       val revision =
         runCatching {
-          json.parseToJsonElement(raw).jsonObject["avatarRevision"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+          json
+            .parseToJsonElement(raw)
+            .jsonObject["avatarRevision"]
+            .asStringOrNull()
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
         }.getOrNull()
       val merged =
         updated.copy(
@@ -5763,7 +5781,10 @@ class NodeRuntime private constructor(
   ): GatewayProfileFetch =
     when (error) {
       is GatewayRequestRejected -> {
-        val code = error.gatewayError.code.trim().uppercase()
+        val code =
+          error.gatewayError.code
+            .trim()
+            .uppercase()
         when {
           error.isUnsupportedGatewayMethod(method) -> GatewayProfileFetch.Unsupported
           code == "FORBIDDEN" || code == "UNAUTHORIZED" || code == "MISSING_SCOPE" -> GatewayProfileFetch.Forbidden
@@ -5771,12 +5792,16 @@ class NodeRuntime private constructor(
         }
       }
 
-      is GatewayRequestNotEnqueued -> GatewayProfileFetch.Disconnected
-
-      else -> if (captureGatewayDataScope() == null) {
+      is GatewayRequestNotEnqueued -> {
         GatewayProfileFetch.Disconnected
-      } else {
-        GatewayProfileFetch.Failed(error.message?.takeIf(String::isNotBlank))
+      }
+
+      else -> {
+        if (captureGatewayDataScope() == null) {
+          GatewayProfileFetch.Disconnected
+        } else {
+          GatewayProfileFetch.Failed(error.message?.takeIf(String::isNotBlank))
+        }
       }
     }
 
@@ -5786,7 +5811,10 @@ class NodeRuntime private constructor(
   ): GatewayProfileWriteResult =
     when (error) {
       is GatewayRequestRejected -> {
-        val code = error.gatewayError.code.trim().uppercase()
+        val code =
+          error.gatewayError.code
+            .trim()
+            .uppercase()
         when {
           error.isUnsupportedGatewayMethod(method) -> GatewayProfileWriteResult.Unsupported
           code == "FORBIDDEN" || code == "UNAUTHORIZED" || code == "MISSING_SCOPE" -> GatewayProfileWriteResult.Forbidden
@@ -5794,12 +5822,16 @@ class NodeRuntime private constructor(
         }
       }
 
-      is GatewayRequestNotEnqueued -> GatewayProfileWriteResult.Disconnected
-
-      else -> if (captureGatewayDataScope() == null) {
+      is GatewayRequestNotEnqueued -> {
         GatewayProfileWriteResult.Disconnected
-      } else {
-        GatewayProfileWriteResult.Failed(error.message?.takeIf(String::isNotBlank))
+      }
+
+      else -> {
+        if (captureGatewayDataScope() == null) {
+          GatewayProfileWriteResult.Disconnected
+        } else {
+          GatewayProfileWriteResult.Failed(error.message?.takeIf(String::isNotBlank))
+        }
       }
     }
 

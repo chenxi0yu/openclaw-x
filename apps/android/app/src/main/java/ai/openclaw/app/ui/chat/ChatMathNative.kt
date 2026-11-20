@@ -11,17 +11,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
 import ru.noties.jlatexmath.JLatexMathDrawable
+import java.util.concurrent.Executors
 
 /**
  * A formula laid out by the native TeX engine. The drawable paints itself onto a
@@ -41,9 +41,10 @@ private const val MATH_LAYOUT_CACHE_ENTRIES = 256
 // runs on one dedicated thread. That removes the static-init race and still costs
 // nothing: a formula lays out in about a millisecond.
 private val chatMathLayoutDispatcher =
-  Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "chat-math-layout").apply { isDaemon = true }
-  }.asCoroutineDispatcher()
+  Executors
+    .newSingleThreadExecutor { runnable ->
+      Thread(runnable, "chat-math-layout").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 
 // Parsing is pure CPU and keyed on every visual input, so a formula repeated
 // across a transcript (or across live reveal frames) is laid out exactly once.

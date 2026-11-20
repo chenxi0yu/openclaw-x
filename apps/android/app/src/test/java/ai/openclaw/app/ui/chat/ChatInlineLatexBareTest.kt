@@ -5,8 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatInlineLatexBareTest {
-  private fun mathOf(text: String): List<String> =
-    splitInlineLatex(text).filterIsInstance<InlineLatexSegment.Math>().map { it.latex }
+  private fun mathOf(text: String): List<String> = splitInlineLatex(text).filterIsInstance<InlineLatexSegment.Math>().map { it.latex }
 
   @Test
   fun `bare parenthesised formula is recovered`() {

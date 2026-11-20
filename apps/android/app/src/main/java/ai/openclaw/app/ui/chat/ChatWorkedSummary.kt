@@ -49,13 +49,25 @@ internal fun ChatTimeline.withWorkDurationLabels(
 
   fun timestamp(item: ChatTimelineItem): Long? =
     when (item) {
-      is ChatTimelineItem.Message -> item.message.timestampMs
-      is ChatTimelineItem.CompletedTools -> timestamps[item.key]
-      // A folded run stands in for its first tool row.
-      is ChatTimelineItem.CollapsedSteps ->
-        item.steps.filterIsInstance<ChatTimelineItem.CompletedTools>().firstOrNull()?.let { timestamps[it.key] }
+      is ChatTimelineItem.Message -> {
+        item.message.timestampMs
+      }
 
-      else -> null
+      is ChatTimelineItem.CompletedTools -> {
+        timestamps[item.key]
+      }
+
+      // A folded run stands in for its first tool row.
+      is ChatTimelineItem.CollapsedSteps -> {
+        item.steps
+          .filterIsInstance<ChatTimelineItem.CompletedTools>()
+          .firstOrNull()
+          ?.let { timestamps[it.key] }
+      }
+
+      else -> {
+        null
+      }
     }
 
   fun isWork(item: ChatTimelineItem): Boolean =
@@ -66,7 +78,9 @@ internal fun ChatTimeline.withWorkDurationLabels(
 
       // Folded steps are finished work: the turn still starts at them, so the
       // elapsed-time label keeps measuring the whole run.
-      is ChatTimelineItem.CollapsedSteps -> item.steps.any { it is ChatTimelineItem.CompletedTools }
+      is ChatTimelineItem.CollapsedSteps -> {
+        item.steps.any { it is ChatTimelineItem.CompletedTools }
+      }
 
       is ChatTimelineItem.Message -> {
         item.message.role

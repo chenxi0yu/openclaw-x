@@ -73,10 +73,11 @@ internal data class WebSearchInfo(
   val results: List<WebSearchResult>,
 )
 
-private val webSearchJson = Json {
-  ignoreUnknownKeys = true
-  isLenient = true
-}
+private val webSearchJson =
+  Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+  }
 
 private val untrustedOpen = Regex("""<<<EXTERNAL_UNTRUSTED_CONTENT[^>]*>>>""")
 private val untrustedClose = Regex("""<<<END_EXTERNAL_UNTRUSTED_CONTENT[^>]*>>>""")
@@ -100,8 +101,9 @@ internal fun parseWebSearchInfo(
       .orEmpty()
       .mapNotNull { element ->
         val item = element as? JsonObject ?: return@mapNotNull null
-        val url = item.string("url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-          ?: return@mapNotNull null
+        val url =
+          item.string("url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: return@mapNotNull null
         val title = oneLine(cleanUntrusted(item.string("title"))).ifBlank { url.substringAfterLast('/') }
         WebSearchResult(
           title = title,
@@ -111,9 +113,10 @@ internal fun parseWebSearchInfo(
       }
   val query =
     root.string("query")?.takeIf { it.isNotEmpty() }
-      ?: decodeObject(arguments.orEmpty())?.let { args ->
-        args.string("query") ?: args.string("q") ?: args.string("search") ?: args.string("keywords")
-      }.orEmpty()
+      ?: decodeObject(arguments.orEmpty())
+        ?.let { args ->
+          args.string("query") ?: args.string("q") ?: args.string("search") ?: args.string("keywords")
+        }.orEmpty()
   if (query.isEmpty() && results.isEmpty()) return null
   return WebSearchInfo(
     query = query,
@@ -132,20 +135,19 @@ private fun decodeObject(raw: String): JsonObject? {
   return runCatching { webSearchJson.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
 }
 
-private fun JsonObject.string(key: String): String? =
-  (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
 
 /** Keeps the payload inside the untrusted wrapper, dropping the wrapper and its source banner. */
 private fun cleanUntrusted(value: String?): String =
-  value.orEmpty()
+  value
+    .orEmpty()
     .replace(untrustedOpen, "")
     .replace(untrustedClose, "")
     .replace(sourceLine, "")
     .replace(dividerLine, "")
     .trim()
 
-private fun oneLine(value: String): String =
-  value.replace(Regex("\\s+"), " ").trim()
+private fun oneLine(value: String): String = value.replace(Regex("\\s+"), " ").trim()
 
 @Composable
 internal fun WebSearchDetailContent(
@@ -272,7 +274,11 @@ private fun WebSearchResultCard(
           )
           // The source is what the user scans for; the favicon alone is too easy
           // to miss, so the host always rides along on the snippet line.
-          val host = result.url.toHttpUrlOrNull()?.host.orEmpty()
+          val host =
+            result.url
+              .toHttpUrlOrNull()
+              ?.host
+              .orEmpty()
           Text(
             text = host,
             style = ClawTheme.type.captionSmall.copy(fontSize = 10.sp),
@@ -324,7 +330,14 @@ private fun SiteFavicon(
   size: Dp,
 ) {
   val context = LocalPlatformContext.current
-  val host = remember(url) { url.toHttpUrlOrNull()?.host?.removePrefix("www.").orEmpty() }
+  val host =
+    remember(url) {
+      url
+        .toHttpUrlOrNull()
+        ?.host
+        ?.removePrefix("www.")
+        .orEmpty()
+    }
   val shape = RoundedCornerShape(10.dp)
   // One source of truth: the site's own favicon, then a colored initial block.
   val favicon = remember(url) { faviconUrl(url) }
@@ -375,8 +388,7 @@ private val siteFallbackColors =
     Color(0xFF06B6D4),
   )
 
-private fun siteFallbackColor(host: String): Color =
-  siteFallbackColors[(host.hashCode() and Int.MAX_VALUE) % siteFallbackColors.size]
+private fun siteFallbackColor(host: String): Color = siteFallbackColors[(host.hashCode() and Int.MAX_VALUE) % siteFallbackColors.size]
 
 @Composable
 private fun StaggeredReveal(

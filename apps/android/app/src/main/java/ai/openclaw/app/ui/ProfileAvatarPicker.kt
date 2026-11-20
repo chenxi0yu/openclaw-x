@@ -20,7 +20,9 @@ private const val PROFILE_AVATAR_MAX_SOURCE_BYTES = 10 * 1024 * 1024
 private const val PROFILE_AVATAR_MAX_BASE64_CHARS = 700_000
 
 internal sealed interface ProfileAvatarPickResult {
-  data class Ready(val upload: GatewayProfileAvatarUpload) : ProfileAvatarPickResult
+  data class Ready(
+    val upload: GatewayProfileAvatarUpload,
+  ) : ProfileAvatarPickResult
 
   data object InvalidImage : ProfileAvatarPickResult
 

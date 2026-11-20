@@ -77,15 +77,23 @@ internal data class SessionShareFailure(
 )
 
 internal sealed interface SessionShareOutcome {
-  data class Success(val result: SessionShareCreateResult) : SessionShareOutcome
+  data class Success(
+    val result: SessionShareCreateResult,
+  ) : SessionShareOutcome
 
-  data class Failure(val failure: SessionShareFailure) : SessionShareOutcome
+  data class Failure(
+    val failure: SessionShareFailure,
+  ) : SessionShareOutcome
 }
 
 internal sealed interface SessionShareListOutcome {
-  data class Success(val shares: List<SessionShareSummary>) : SessionShareListOutcome
+  data class Success(
+    val shares: List<SessionShareSummary>,
+  ) : SessionShareListOutcome
 
-  data class Failure(val failure: SessionShareFailure) : SessionShareListOutcome
+  data class Failure(
+    val failure: SessionShareFailure,
+  ) : SessionShareListOutcome
 }
 
 internal sealed interface SessionShareDeleteOutcome {
@@ -94,13 +102,16 @@ internal sealed interface SessionShareDeleteOutcome {
   /** Already expired or revoked elsewhere: the caller can drop the row. */
   data object NotFound : SessionShareDeleteOutcome
 
-  data class Failure(val failure: SessionShareFailure) : SessionShareDeleteOutcome
+  data class Failure(
+    val failure: SessionShareFailure,
+  ) : SessionShareDeleteOutcome
 }
 
 private val shareJson = Json { ignoreUnknownKeys = true }
 
 private val shareHttpClient: OkHttpClient by lazy {
-  OkHttpClient.Builder()
+  OkHttpClient
+    .Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS)
     .build()
@@ -108,8 +119,7 @@ private val shareHttpClient: OkHttpClient by lazy {
 
 private val shareIdPattern = Regex("^[A-Za-z0-9_-]{22}$")
 
-private fun shareNetworkFailure() =
-  SessionShareFailure(code = null, serverError = null, retryAfterSeconds = null, network = true)
+private fun shareNetworkFailure() = SessionShareFailure(code = null, serverError = null, retryAfterSeconds = null, network = true)
 
 /**
  * Auth follows the app's existing gateway credential: `Bearer` operator token
@@ -139,7 +149,11 @@ private fun parseShareFailure(
 ): SessionShareFailure {
   val serverError =
     runCatching {
-      shareJson.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+      shareJson
+        .parseToJsonElement(body)
+        .jsonObject["error"]
+        ?.jsonPrimitive
+        ?.contentOrNull
     }.getOrNull()
   return SessionShareFailure(
     code = response.code,
@@ -250,11 +264,26 @@ internal fun sessionShareFailureText(
   if (failure.network) return nativeString("无法连接网关，请稍后重试")
   failure.serverError?.let { return it }
   return when (failure.code) {
-    401 -> nativeString("网关鉴权未通过，请重新连接网关后再试")
-    403 -> nativeString("当前网关账号没有分享管理权限")
-    404 -> nativeString("需要网关安装分享插件才可使用网页分享")
-    413 -> nativeString("选中的内容太多，请减少勾选后再分享")
-    422 -> nativeString("部分勾选的消息已不存在，请重新勾选后再分享")
+    401 -> {
+      nativeString("网关鉴权未通过，请重新连接网关后再试")
+    }
+
+    403 -> {
+      nativeString("当前网关账号没有分享管理权限")
+    }
+
+    404 -> {
+      nativeString("需要网关安装分享插件才可使用网页分享")
+    }
+
+    413 -> {
+      nativeString("选中的内容太多，请减少勾选后再分享")
+    }
+
+    422 -> {
+      nativeString("部分勾选的消息已不存在，请重新勾选后再分享")
+    }
+
     429 -> {
       val wait = failure.retryAfterSeconds?.takeIf { it > 0 }
       if (wait == null) {
@@ -263,6 +292,9 @@ internal fun sessionShareFailureText(
         nativeString("操作太频繁，约 \$wait 秒后再试", wait)
       }
     }
-    else -> fallback
+
+    else -> {
+      fallback
+    }
   }
 }

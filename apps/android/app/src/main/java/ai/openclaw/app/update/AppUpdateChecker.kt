@@ -46,8 +46,7 @@ internal enum class AppUpdateSource(
 
   companion object {
     /** Unknown or retired stored values fall back to the domestic mirror. */
-    fun fromStorage(raw: String?): AppUpdateSource =
-      entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: Gitee
+    fun fromStorage(raw: String?): AppUpdateSource = entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: Gitee
   }
 }
 
@@ -95,11 +94,15 @@ internal enum class AppUpdateFailure {
 }
 
 internal sealed interface AppUpdateCheck {
-  data class Available(val release: AppUpdateRelease) : AppUpdateCheck
+  data class Available(
+    val release: AppUpdateRelease,
+  ) : AppUpdateCheck
 
   data object UpToDate : AppUpdateCheck
 
-  data class Failed(val reason: AppUpdateFailure) : AppUpdateCheck
+  data class Failed(
+    val reason: AppUpdateFailure,
+  ) : AppUpdateCheck
 }
 
 /**
@@ -116,7 +119,9 @@ internal data class AppUpdateUiState(
 
 /** Transport outcome, kept apart from parsing so each failure names its own cause. */
 private sealed interface ReleaseBodyFetch {
-  data class Loaded(val body: String) : ReleaseBodyFetch
+  data class Loaded(
+    val body: String,
+  ) : ReleaseBodyFetch
 
   data object Unreachable : ReleaseBodyFetch
 
@@ -124,11 +129,15 @@ private sealed interface ReleaseBodyFetch {
 }
 
 private sealed interface ReleaseFetch {
-  data class Loaded(val release: AppUpdateRelease) : ReleaseFetch
+  data class Loaded(
+    val release: AppUpdateRelease,
+  ) : ReleaseFetch
 
   data object NonePublished : ReleaseFetch
 
-  data class Failed(val reason: AppUpdateFailure) : ReleaseFetch
+  data class Failed(
+    val reason: AppUpdateFailure,
+  ) : ReleaseFetch
 }
 
 /**
@@ -145,15 +154,21 @@ internal suspend fun checkForAppUpdate(
       AppUpdateSource.GitHub -> fetchGitHubRelease(source, currentVersion)
     }
   return when (fetched) {
-    is ReleaseFetch.Loaded ->
+    is ReleaseFetch.Loaded -> {
       if (isNewerAppVersion(fetched.release.version, currentVersion)) {
         AppUpdateCheck.Available(fetched.release)
       } else {
         AppUpdateCheck.UpToDate
       }
+    }
 
-    ReleaseFetch.NonePublished -> AppUpdateCheck.Failed(AppUpdateFailure.NoReleases)
-    is ReleaseFetch.Failed -> AppUpdateCheck.Failed(fetched.reason)
+    ReleaseFetch.NonePublished -> {
+      AppUpdateCheck.Failed(AppUpdateFailure.NoReleases)
+    }
+
+    is ReleaseFetch.Failed -> {
+      AppUpdateCheck.Failed(fetched.reason)
+    }
   }
 }
 
@@ -163,12 +178,18 @@ private suspend fun fetchGiteeRelease(
 ): ReleaseFetch {
   val url = GITEE_LATEST_RELEASE_API.format(source.repository)
   return when (val fetched = fetchReleaseBody(url, currentVersion, accept = "application/json")) {
-    is ReleaseBodyFetch.Loaded ->
+    is ReleaseBodyFetch.Loaded -> {
       parseGiteeRelease(fetched.body, source)?.let(ReleaseFetch::Loaded)
         ?: ReleaseFetch.Failed(AppUpdateFailure.UnexpectedResponse)
+    }
 
-    ReleaseBodyFetch.NonePublished -> ReleaseFetch.NonePublished
-    ReleaseBodyFetch.Unreachable -> ReleaseFetch.Failed(AppUpdateFailure.Network)
+    ReleaseBodyFetch.NonePublished -> {
+      ReleaseFetch.NonePublished
+    }
+
+    ReleaseBodyFetch.Unreachable -> {
+      ReleaseFetch.Failed(AppUpdateFailure.Network)
+    }
   }
 }
 
@@ -178,13 +199,19 @@ private suspend fun fetchGitHubRelease(
 ): ReleaseFetch {
   val url = GITHUB_RELEASES_FEED.format(source.repository)
   return when (val fetched = fetchReleaseBody(url, currentVersion, accept = "application/atom+xml")) {
-    is ReleaseBodyFetch.Loaded ->
+    is ReleaseBodyFetch.Loaded -> {
       parseNewestRelease(fetched.body, source)
         ?.let { release -> ReleaseFetch.Loaded(release.withAttachedApkDownload(source, currentVersion)) }
         ?: ReleaseFetch.Failed(AppUpdateFailure.UnexpectedResponse)
+    }
 
-    ReleaseBodyFetch.NonePublished -> ReleaseFetch.NonePublished
-    ReleaseBodyFetch.Unreachable -> ReleaseFetch.Failed(AppUpdateFailure.Network)
+    ReleaseBodyFetch.NonePublished -> {
+      ReleaseFetch.NonePublished
+    }
+
+    ReleaseBodyFetch.Unreachable -> {
+      ReleaseFetch.Failed(AppUpdateFailure.Network)
+    }
   }
 }
 
@@ -245,10 +272,19 @@ private suspend fun fetchReleaseBody(
       when {
         // 404 is the API's answer for "no such repository or no published release",
         // which reads as nothing published.
-        call.code == 404 -> ReleaseBodyFetch.NonePublished
-        !call.isSuccessful -> ReleaseBodyFetch.Unreachable
-        call.body.contentLength() > UPDATE_CHECK_MAX_BODY_BYTES -> ReleaseBodyFetch.Unreachable
-        else ->
+        call.code == 404 -> {
+          ReleaseBodyFetch.NonePublished
+        }
+
+        !call.isSuccessful -> {
+          ReleaseBodyFetch.Unreachable
+        }
+
+        call.body.contentLength() > UPDATE_CHECK_MAX_BODY_BYTES -> {
+          ReleaseBodyFetch.Unreachable
+        }
+
+        else -> {
           runCatching { call.body.string() }.fold(
             { body ->
               if (body.length > UPDATE_CHECK_MAX_BODY_BYTES) {
@@ -259,15 +295,17 @@ private suspend fun fetchReleaseBody(
             },
             { ReleaseBodyFetch.Unreachable },
           )
+        }
       }
     }
   }
 }
 
-private val appUpdateJson = Json {
-  ignoreUnknownKeys = true
-  isLenient = true
-}
+private val appUpdateJson =
+  Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+  }
 
 @Serializable
 private data class GiteeReleasePayload(
@@ -303,7 +341,11 @@ internal fun parseGiteeRelease(
   return AppUpdateRelease(
     version = version,
     tag = tag,
-    title = payload.name?.trim().orEmpty().ifEmpty { tag },
+    title =
+      payload.name
+        ?.trim()
+        .orEmpty()
+        .ifEmpty { tag },
     notes = payload.body.orEmpty(),
     downloadUrl = payload.assets.orEmpty().apkDownloadUrl(),
     pageUrl = source.releasePageUrl(tag),
@@ -377,9 +419,11 @@ private fun readNewestEntry(xml: String): FeedEntry? =
         } else {
           when (name) {
             "link" -> href = parser.getAttributeValue(null, "href").orEmpty()
+
             // nextText() consumes through this element's END_TAG; the trailing next() resumes at
             // the sibling after it, which is why entry-end detection reads END_TAG only.
             "title" -> title = parser.nextText().trim()
+
             "content" -> content = parser.nextText()
           }
         }
@@ -420,11 +464,14 @@ internal fun plainTextFromHtml(html: String): String {
  */
 internal fun normalizeAppVersion(raw: String): String {
   val trimmed = raw.trim().removePrefix("v").removePrefix("V")
-  return trimmed.substringBefore('-').substringBefore('+').trim().trim('.')
+  return trimmed
+    .substringBefore('-')
+    .substringBefore('+')
+    .trim()
+    .trim('.')
 }
 
-private fun appVersionSegments(version: String): List<Int> =
-  normalizeAppVersion(version).split('.').map { segment -> segment.toIntOrNull() ?: 0 }
+private fun appVersionSegments(version: String): List<Int> = normalizeAppVersion(version).split('.').map { segment -> segment.toIntOrNull() ?: 0 }
 
 /**
  * True when [candidate] is a strictly newer release than [current].

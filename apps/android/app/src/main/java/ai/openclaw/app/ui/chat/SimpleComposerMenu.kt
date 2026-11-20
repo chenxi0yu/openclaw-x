@@ -12,13 +12,13 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LucideCameraIcon
 import ai.openclaw.app.ui.design.clawGlassEdge
 import ai.openclaw.app.ui.design.clawPressDrag
+import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import ai.openclaw.app.ui.design.rememberClawHaptics
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,22 +75,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import kotlin.math.min
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess as MiuixExpandLess
 import top.yukonga.miuix.kmp.icon.extended.File as MiuixFile
 import top.yukonga.miuix.kmp.icon.extended.Layers as MiuixLayers
@@ -179,7 +179,6 @@ internal class SimpleComposerMenuState {
     private set
   val rowBounds = mutableStateMapOf<SimpleComposerMenuDrill, Rect>()
 
-
   /**
    * Row bounds are only recorded once the open animation has settled. Writing
    * them from onGloballyPositioned during the morph mutated snapshot state on
@@ -192,7 +191,6 @@ internal class SimpleComposerMenuState {
   fun enableRowMeasurement() {
     rowsMeasured = true
   }
-
 
   fun prepareOpen() {
     rowsMeasured = false

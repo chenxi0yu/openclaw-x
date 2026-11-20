@@ -29,9 +29,14 @@ private const val CHAT_IMAGE_CACHE_BYTES = 16 * 1024 * 1024
 private const val VIDEO_THUMBNAIL_MAX_DIMENSION = 192
 private const val VIDEO_THUMBNAIL_QUALITY = 72
 
-internal data class ImageAnnotationPoint(val x: Float, val y: Float)
+internal data class ImageAnnotationPoint(
+  val x: Float,
+  val y: Float,
+)
 
-internal data class ImageAnnotationStroke(val points: List<ImageAnnotationPoint>)
+internal data class ImageAnnotationStroke(
+  val points: List<ImageAnnotationPoint>,
+)
 
 private val decodedBitmapCache =
   object : LruCache<String, Bitmap>(CHAT_IMAGE_CACHE_BYTES) {

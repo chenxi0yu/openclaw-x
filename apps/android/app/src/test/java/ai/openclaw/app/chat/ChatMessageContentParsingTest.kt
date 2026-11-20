@@ -132,9 +132,10 @@ class ChatMessageContentParsingTest {
   fun givesInboundTranscriptImagesAStableLoaderIdentity() {
     val parsed =
       parseChatMessageContents(
-        Json.parseToJsonElement(
-          """{"MediaPaths":["media://inbound/photo.jpg"],"MediaTypes":["image/jpeg"]}""",
-        ).jsonObject,
+        Json
+          .parseToJsonElement(
+            """{"MediaPaths":["media://inbound/photo.jpg"],"MediaTypes":["image/jpeg"]}""",
+          ).jsonObject,
       )
 
     assertEquals("image", parsed.single().type)

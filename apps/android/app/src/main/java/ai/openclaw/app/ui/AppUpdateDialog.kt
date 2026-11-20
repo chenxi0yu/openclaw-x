@@ -1,10 +1,12 @@
 package ai.openclaw.app.ui
 
 import ai.openclaw.app.BuildConfig
-import ai.openclaw.app.update.AppUpdateRelease
-import ai.openclaw.app.update.enqueueApkDownload
 import ai.openclaw.app.ui.chat.ChatMarkdown
 import ai.openclaw.app.ui.design.ClawTheme
+import ai.openclaw.app.update.AppUpdateRelease
+import ai.openclaw.app.update.enqueueApkDownload
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,8 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.dp
-import android.content.Context
-import android.widget.Toast
 
 /**
  * 启动检查发现新版本时弹出的更新对话框。

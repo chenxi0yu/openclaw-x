@@ -40,7 +40,11 @@ internal fun rememberClawBackdrop(): LayerBackdrop = rememberLayerBackdrop()
  * clamping into a smear.
  */
 @Composable
-internal fun Modifier.clawBackdropTopBar(backdrop: Backdrop?): Modifier {
+internal fun Modifier.clawBackdropTopBar(
+  backdrop: Backdrop?,
+  /** Peak blur radius at the very top of the bar; smaller surfaces keep the default. */
+  maxBlurRadius: Dp = 12.dp,
+): Modifier {
   if (backdrop == null) return this
   return drawBackdrop(
     backdrop = backdrop,
@@ -55,7 +59,7 @@ internal fun Modifier.clawBackdropTopBar(backdrop: Backdrop?): Modifier {
     innerShadow = null,
     effects = {
       if (isRuntimeShaderSupported()) {
-        val maxRadius = 12.dp.toPx()
+        val maxRadius = maxBlurRadius.toPx()
         padding = maxRadius
         val pad = padding
         val contentW = size.width

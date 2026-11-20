@@ -10,8 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal fun chatTableCsvFileName(nowMillis: Long = System.currentTimeMillis()): String =
-  "table-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMillis)) + ".csv"
+internal fun chatTableCsvFileName(nowMillis: Long = System.currentTimeMillis()): String = "table-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMillis)) + ".csv"
 
 /**
  * Writes a rendered chat table to the system Downloads collection. MediaStore

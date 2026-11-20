@@ -78,8 +78,8 @@ internal fun ChatComposerEditText(
         maxLines = 6
         inputType =
           InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+          InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+          InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         // Enter sends, exactly as the Compose field's hardware-key filter used to; a hardware
         // Shift+Enter still inserts a newline below.
         imeOptions = EditorInfo.IME_ACTION_SEND
@@ -101,9 +101,19 @@ internal fun ChatComposerEditText(
         }
         addTextChangedListener(
           object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun beforeTextChanged(
+              s: CharSequence?,
+              start: Int,
+              count: Int,
+              after: Int,
+            ) = Unit
 
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun onTextChanged(
+              s: CharSequence?,
+              start: Int,
+              before: Int,
+              count: Int,
+            ) = Unit
 
             override fun afterTextChanged(s: Editable?) {
               latestValueChange(s?.toString().orEmpty())

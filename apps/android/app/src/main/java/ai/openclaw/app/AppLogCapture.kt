@@ -1,12 +1,12 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.i18n.nativeString
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import ai.openclaw.app.i18n.nativeString
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -19,7 +19,9 @@ import java.util.concurrent.TimeUnit
 internal const val APP_LOG_SNAPSHOT_MAX_LINES = 4000
 
 /** How much of the ring buffer a snapshot should carry. */
-internal enum class AppLogRange(val title: String) {
+internal enum class AppLogRange(
+  val title: String,
+) {
   LastHour("最近一小时"),
   Today("今日日志"),
   Full("完整日志"),
@@ -93,17 +95,18 @@ internal fun appLogSnapshotDocument(
   capturedAt: Instant,
   lines: List<String>,
   rangeTitle: String = "",
-): String = buildString {
-  appendLine("OpenClaw-X log snapshot")
-  appendLine("version: $versionName ($versionCode)")
-  appendLine("commit: $gitCommit")
-  appendLine("built: $buildTimestamp")
-  appendLine("device: $deviceModel, Android $androidRelease (SDK $androidSdk)")
-  appendLine("captured: ${DateTimeFormatter.ISO_INSTANT.format(capturedAt)}")
-  if (rangeTitle.isNotBlank()) appendLine("range: $rangeTitle")
-  appendLine()
-  appendLine(trimAppLogTail(lines).joinToString("\n"))
-}
+): String =
+  buildString {
+    appendLine("OpenClaw-X log snapshot")
+    appendLine("version: $versionName ($versionCode)")
+    appendLine("commit: $gitCommit")
+    appendLine("built: $buildTimestamp")
+    appendLine("device: $deviceModel, Android $androidRelease (SDK $androidSdk)")
+    appendLine("captured: ${DateTimeFormatter.ISO_INSTANT.format(capturedAt)}")
+    if (rangeTitle.isNotBlank()) appendLine("range: $rangeTitle")
+    appendLine()
+    appendLine(trimAppLogTail(lines).joinToString("\n"))
+  }
 
 /**
  * Dumps the app's own logcat (main + crash buffers) into a file under

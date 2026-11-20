@@ -82,11 +82,11 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
-import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import kotlin.math.min
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDelete
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess as MiuixExpandLess
 import top.yukonga.miuix.kmp.icon.extended.More as MiuixMore
@@ -117,7 +117,9 @@ private val SidebarDrillHeaderFallback = ClawGlassMenuDefaults.ItemHeight
 private val SidebarDrillDividerBlock = 15.dp
 
 /** Drill state riding on the sidebar's single morph surface. */
-internal class SidebarDrillState(val morph: ClawMorphMenuState) {
+internal class SidebarDrillState(
+  val morph: ClawMorphMenuState,
+) {
   var drill by mutableStateOf<String?>(null)
     private set
   var drillHeader by mutableStateOf<SidebarDrillHeader?>(null)
@@ -591,8 +593,7 @@ internal fun SidebarDrillOptionRow(
         ) {
           haptics.tap()
           onClick()
-        }
-        .background(if (selected) colors.accentSoft else Color.Transparent)
+        }.background(if (selected) colors.accentSoft else Color.Transparent)
         .padding(horizontal = 12.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),

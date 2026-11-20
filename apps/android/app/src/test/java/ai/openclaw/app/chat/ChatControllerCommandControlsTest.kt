@@ -15,8 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -240,11 +240,10 @@ class ChatControllerCommandControlsTest {
       val createdKey = "agent:main:dashboard:fresh"
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.create", """{"ok":true,"key":"$createdKey"}""")
           respond("chat.history", """{"sessionId":"fresh-session","messages":[]}""")
           respond("sessions.list", """{"sessions":[]}""")
           respond("health", "{}")
-          respond("chat.send", """{"runId":"run-1"}""")
+          respond("sessions.create", """{"ok":true,"key":"$createdKey","runId":"run-1","runStarted":true}""")
         }
       controller.handleGatewayEvent("health", null)
       controller.load("main")
@@ -264,8 +263,9 @@ class ChatControllerCommandControlsTest {
 
       assertEquals(1, requests.count { it.first == "sessions.create" })
       assertEquals(createdKey, controller.sessionKey.value)
-      val send = requests.first { it.first == "chat.send" }
-      assertTrue(send.second.orEmpty().contains(createdKey))
+      val create = requests.last { it.first == "sessions.create" }
+      assertTrue(create.second.orEmpty().contains("\"message\":\"hello\""))
+      assertTrue(requests.none { it.first == "chat.send" })
       assertFalse(controller.localNewChatDraft.value)
     }
 
@@ -275,11 +275,10 @@ class ChatControllerCommandControlsTest {
       val createdKey = "agent:main:dashboard:fresh"
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.create", """{"ok":true,"key":"$createdKey"}""")
+          respond("sessions.create", """{"ok":true,"key":"$createdKey","runId":"run-1","runStarted":true}""")
           respond("chat.history", """{"sessionId":"fresh-session","messages":[]}""")
           respond("sessions.list", """{"sessions":[]}""")
           respond("health", "{}")
-          respond("chat.send", """{"runId":"run-1"}""")
         }
       controller.handleGatewayEvent("health", null)
       controller.load("agent:main:main")
@@ -302,18 +301,14 @@ class ChatControllerCommandControlsTest {
           expectedOwner = draftOwner,
         ),
       )
-      advanceUntilIdle()
 
       assertEquals(1, requests.count { it.first == "sessions.create" })
       assertEquals(createdKey, controller.sessionKey.value)
-      val send = requests.firstOrNull { it.first == "chat.send" }
-      assertTrue("the draft's first turn must reach the gateway", send?.second.orEmpty().contains(createdKey))
+      val create = requests.last { it.first == "sessions.create" }
+      assertTrue("the draft's first turn must be part of creation", create.second.orEmpty().contains("\"message\":\"hello\""))
+      assertTrue(requests.none { it.first == "chat.send" })
       assertFalse(controller.localNewChatDraft.value)
-      assertEquals(
-        "the turn belongs to the outbox bubble, not the composer draft",
-        listOf("hello"),
-        controller.outboxItems.value.map { item -> item.text },
-      )
+      assertEquals(listOf("hello"), controller.messages.value.map { it.content.single().text })
     }
 
   @Test
@@ -715,17 +710,11 @@ class ChatControllerCommandControlsTest {
     }
 
   @Test
-  fun renameSessionGroupPatchesEveryMemberIncludingArchivedOnlyOnes() =
+  fun renameSessionGroupUsesGatewayGroupMutation() =
     runTest {
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.list") { paramsJson ->
-            if (paramsJson.orEmpty().contains("\"archived\":true")) {
-              """{"sessions":[{"key":"agent:main:active","category":"Work"},{"key":"agent:main:archived","category":" Work "}]}"""
-            } else {
-              """{"sessions":[{"key":"agent:main:active","category":"Work"},{"key":"agent:main:other","category":"Play"}]}"""
-            }
-          }
+          respond("sessions.groups.rename", """{"ok":true}""")
         }
 
       controller.refreshSessions(limit = 100)
@@ -734,46 +723,26 @@ class ChatControllerCommandControlsTest {
 
       controller.renameSessionGroup(from = "Work", to = "Focus")
 
-      // Membership enumeration sends the explicit high bound (absent limit is
-      // capped at 100 rows server-side) across active + archived rows.
-      val lists = requests.filter { it.first == "sessions.list" }.map { it.second.orEmpty() }
-      assertEquals(2, lists.count { it.contains("\"limit\":10000") })
-      assertEquals(1, lists.count { it.contains("\"archived\":true") })
-
-      val patches = requests.filter { it.first == "sessions.patch" }.map { it.second.orEmpty() }
-      assertEquals(2, patches.size)
-      assertTrue(patches.any { it.contains("\"key\":\"agent:main:active\"") && it.contains("\"category\":\"Focus\"") })
-      assertTrue(patches.any { it.contains("\"key\":\"agent:main:archived\"") && it.contains("\"category\":\"Focus\"") })
-      // Group enumeration must not replace the requested display window.
-      assertEquals(JsonPrimitive(100), json.parseToJsonElement(lists.last()).jsonObject["limit"])
+      val mutations = requests.filter { it.first == "sessions.groups.rename" }.map { it.second.orEmpty() }
+      assertEquals(1, mutations.size)
+      assertTrue(mutations.single().contains("\"name\":\"Work\""))
+      assertTrue(mutations.single().contains("\"to\":\"Focus\""))
     }
 
   @Test
-  fun dissolveSessionGroupClearsCategoriesBestEffort() =
+  fun dissolveSessionGroupUsesGatewayGroupMutation() =
     runTest {
-      var patchCount = 0
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.list") { paramsJson ->
-            if (paramsJson.orEmpty().contains("\"archived\":true")) {
-              """{"sessions":[{"key":"agent:main:archived","category":"Work"}]}"""
-            } else {
-              """{"sessions":[{"key":"agent:main:a","category":"Work"},{"key":"agent:main:b","category":"Work"}]}"""
-            }
-          }
-          respond("sessions.patch") { paramsJson ->
-            patchCount += 1
-            if (patchCount == 1) throw RuntimeException("offline") else "{}"
-          }
+          respond("sessions.groups.delete", """{"ok":true}""")
         }
 
       controller.dissolveSessionGroup("Work")
 
-      // One failed member patch must not abandon the remaining members.
-      val patches = requests.filter { it.first == "sessions.patch" }.map { it.second.orEmpty() }
-      assertEquals(3, patches.size)
-      assertTrue(patches.all { it.contains("\"category\":null") })
-      assertEquals("offline", controller.errorText.value)
+      val mutations = requests.filter { it.first == "sessions.groups.delete" }.map { it.second.orEmpty() }
+      assertEquals(1, mutations.size)
+      assertTrue(mutations.single().contains("\"name\":\"Work\""))
+      assertFalse(mutations.single().contains("\"to\""))
     }
 
   @Test

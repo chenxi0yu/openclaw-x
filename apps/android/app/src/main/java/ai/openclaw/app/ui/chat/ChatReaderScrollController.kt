@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -22,7 +23,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
@@ -332,8 +332,9 @@ internal fun rememberChatReaderScrollController(
     // index 0 are the ones that vanish, so prefer a durable one.
     val anchor =
       layout.visibleItemsInfo.firstNotNullOfOrNull { info ->
-        val key = previous.items.getOrNull(info.index)?.let(::chatTimelineItemKey)
-          ?: return@firstNotNullOfOrNull null
+        val key =
+          previous.items.getOrNull(info.index)?.let(::chatTimelineItemKey)
+            ?: return@firstNotNullOfOrNull null
         indexByKey[key]?.let { newIndex -> newIndex to info.offset }
       } ?: return@SideEffect
     val (newIndex, offset) = anchor
@@ -525,9 +526,11 @@ internal fun ChatReaderState.onTimelineChanged(
   val atBottom =
     followRequested ||
       wasAtLiveEdge ||
-      (listStateForFollow?.let { state ->
-        isAtTarget(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, timeline.latestContentIndex, targetTolerancePx)
-      } ?: true)
+      (
+        listStateForFollow?.let { state ->
+          isAtTarget(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, timeline.latestContentIndex, targetTolerancePx)
+        } ?: true
+      )
   if (target == ChatScrollFollowTarget.LatestContent && !atBottom) {
     return ChatReaderTransition(
       state =
@@ -648,6 +651,22 @@ internal fun chatTurnTopJump(
   val topIndex = layout.visibleItemsInfo.lastOrNull()?.index ?: return null
   val promptIndex = chatTurnPromptIndex(items, topIndex) ?: return null
   if (promptIndex == items.lastIndex) return null
+  // The pill is only useful when the turn's prompt is off screen. A user row
+  // visible anywhere in the viewport means the reader can already see where the
+  // turn starts, so hide it; checking only the row above the viewport top made
+  // the pill linger over a visible prompt.
+  val visibleUserMessage =
+    layout.visibleItemsInfo.any { info ->
+      val message = (items.getOrNull(info.index) as? ChatTimelineItem.Message)?.message
+      message?.role?.trim()?.equals("user", ignoreCase = true) == true
+    }
+  if (visibleUserMessage) {
+    return ChatTurnTopJump(
+      anchorIndex = promptIndex + 1,
+      scrollOffset = topPx - layout.viewportEndOffset,
+      aligned = true,
+    )
+  }
   val anchorIndex = promptIndex + 1
   val anchorBottom =
     layout.visibleItemsInfo
@@ -696,10 +715,11 @@ internal suspend fun LazyListState.animateTurnTopJump(
   if (probe != null && abs(probe) > 1) {
     val viewport = (layout.viewportEndOffset - layout.viewportStartOffset).coerceAtLeast(1)
     val stretch = abs(probe).toFloat() / viewport * 220f
-    val duration = (ChatTurnTopJumpMinMs + stretch).toInt().coerceIn(
-      ChatTurnTopJumpMinMs,
-      ChatTurnTopJumpMaxMs,
-    )
+    val duration =
+      (ChatTurnTopJumpMinMs + stretch).toInt().coerceIn(
+        ChatTurnTopJumpMinMs,
+        ChatTurnTopJumpMaxMs,
+      )
     // Scrolling forward in a reverseLayout list pushes rows down the screen, so
     // a row sitting above the line needs a positive delta.
     animateScrollBy(value = -probe.toFloat(), animationSpec = tween(duration, easing = easing))

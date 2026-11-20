@@ -204,8 +204,7 @@ private fun ActionBarButton(
             haptics.tap()
             onClick()
           },
-        )
-        .then(
+        ).then(
           if (scale != 1f) {
             Modifier.graphicsLayer {
               scaleX = scale

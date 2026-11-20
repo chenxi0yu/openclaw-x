@@ -71,9 +71,13 @@ internal sealed interface GatewayProfileState {
 
   data object Unsupported : GatewayProfileState
 
-  data class Ready(val profile: GatewayProfile) : GatewayProfileState
+  data class Ready(
+    val profile: GatewayProfile,
+  ) : GatewayProfileState
 
-  data class Failed(val message: String?) : GatewayProfileState
+  data class Failed(
+    val message: String?,
+  ) : GatewayProfileState
 }
 
 internal sealed interface GatewayProfileRefreshResult {
@@ -85,7 +89,9 @@ internal sealed interface GatewayProfileRefreshResult {
 
   data object Forbidden : GatewayProfileRefreshResult
 
-  data class Failed(val message: String?) : GatewayProfileRefreshResult
+  data class Failed(
+    val message: String?,
+  ) : GatewayProfileRefreshResult
 }
 
 internal sealed interface GatewayProfileWriteResult {
@@ -97,7 +103,9 @@ internal sealed interface GatewayProfileWriteResult {
 
   data object Forbidden : GatewayProfileWriteResult
 
-  data class Failed(val message: String?) : GatewayProfileWriteResult
+  data class Failed(
+    val message: String?,
+  ) : GatewayProfileWriteResult
 }
 
 internal data class GatewayProfileAvatarImage(
@@ -112,7 +120,9 @@ internal data class GatewayProfileAvatarUpload(
 )
 
 internal sealed interface GatewayProfileAvatarFetchResult {
-  data class Success(val image: GatewayProfileAvatarImage) : GatewayProfileAvatarFetchResult
+  data class Success(
+    val image: GatewayProfileAvatarImage,
+  ) : GatewayProfileAvatarFetchResult
 
   data object NotFound : GatewayProfileAvatarFetchResult
 
@@ -137,7 +147,8 @@ internal fun parseGatewayProfileList(
   gatewayId: String,
 ): List<GatewayProfile> =
   runCatching {
-    (json.parseToJsonElement(raw).jsonObject["profiles"] as? JsonArray).orEmpty()
+    (json.parseToJsonElement(raw).jsonObject["profiles"] as? JsonArray)
+      .orEmpty()
       .mapNotNull { parseGatewayProfileObject(it, gatewayId) }
   }.getOrDefault(emptyList())
 
@@ -188,9 +199,15 @@ private fun parseGatewayProfileObject(
   val obj = element as? JsonObject ?: return null
   val id = obj.string("id") ?: return null
   val emails =
-    (obj["emails"] as? JsonArray).orEmpty()
-      .mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()?.takeIf(String::isNotEmpty) }
-      .distinct()
+    (obj["emails"] as? JsonArray)
+      .orEmpty()
+      .mapNotNull {
+        (it as? JsonPrimitive)
+          ?.takeIf(JsonPrimitive::isString)
+          ?.content
+          ?.trim()
+          ?.takeIf(String::isNotEmpty)
+      }.distinct()
   return GatewayProfile(
     gatewayId = gatewayId,
     id = id,
@@ -205,16 +222,19 @@ private fun parseGatewayProfileObject(
 }
 
 private fun JsonObject.string(key: String): String? =
-  (this[key] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()?.takeIf(String::isNotEmpty)
+  (this[key] as? JsonPrimitive)
+    ?.takeIf(JsonPrimitive::isString)
+    ?.content
+    ?.trim()
+    ?.takeIf(String::isNotEmpty)
 
-private fun JsonObject.boolean(key: String): Boolean? =
-  (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
 
-private fun JsonObject.long(key: String): Long? =
-  (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
 
 private val profileAvatarHttpClient: OkHttpClient by lazy {
-  OkHttpClient.Builder()
+  OkHttpClient
+    .Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS)
     .followRedirects(false)
@@ -263,7 +283,12 @@ internal suspend fun fetchGatewayProfileAvatar(
         if (bytes.isEmpty() || bytes.size > MAX_PROFILE_AVATAR_BYTES) {
           return@use GatewayProfileAvatarFetchResult.Failure(code = response.code)
         }
-        val mime = response.header("Content-Type")?.substringBefore(';')?.trim()?.takeIf { it.startsWith("image/") }
+        val mime =
+          response
+            .header("Content-Type")
+            ?.substringBefore(';')
+            ?.trim()
+            ?.takeIf { it.startsWith("image/") }
         GatewayProfileAvatarFetchResult.Success(GatewayProfileAvatarImage(bytes = bytes, mimeType = mime))
       }
     } catch (_: IOException) {
@@ -282,7 +307,8 @@ private fun profileAvatarHttpClient(page: NodeRuntime.GatewayControlPage): OkHtt
         stableId = "profile-avatar",
       ),
     ) ?: return null
-  return OkHttpClient.Builder()
+  return OkHttpClient
+    .Builder()
     .sslSocketFactory(tls.sslSocketFactory, tls.trustManager)
     .hostnameVerifier(tls.hostnameVerifier)
     .connectTimeout(10, TimeUnit.SECONDS)

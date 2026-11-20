@@ -45,8 +45,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -99,11 +99,11 @@ import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import java.net.URI
 import java.util.Locale
 import org.commonmark.node.Image as MarkdownImage
 import org.commonmark.node.Text as MarkdownTextNode
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Copy as MiuixCopy
 import top.yukonga.miuix.kmp.icon.extended.Download as MiuixDownload
 
@@ -143,29 +143,49 @@ internal fun chatMarkdownDisplayText(source: String): String {
   if (source.isBlank()) return ""
   val document = markdownParser.parse(source)
   val out = StringBuilder(source.length)
+
   fun newline() {
     if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
   }
 
   fun walk(node: Node) {
     when (node) {
-      is MarkdownImage, is TaskListItemMarker -> return
-      is MarkdownTextNode -> out.append(node.literal)
-      is Code -> out.append(node.literal)
+      is MarkdownImage, is TaskListItemMarker -> {
+        return
+      }
+
+      is MarkdownTextNode -> {
+        out.append(node.literal)
+      }
+
+      is Code -> {
+        out.append(node.literal)
+      }
+
       is FencedCodeBlock -> {
         newline()
         out.append(node.literal.orEmpty())
         newline()
       }
+
       is IndentedCodeBlock -> {
         newline()
         out.append(node.literal.orEmpty())
         newline()
       }
-      is SoftLineBreak, is HardLineBreak -> out.append('\n')
-      is HtmlInline -> out.append(node.literal)
-      is HtmlBlock -> out.append(node.literal)
-      else -> Unit
+
+      is SoftLineBreak, is HardLineBreak -> {
+        out.append('\n')
+      }
+
+      is HtmlInline -> {
+        out.append(node.literal)
+      }
+
+      is HtmlBlock -> {
+        out.append(node.literal)
+      }
+
     }
     var child = node.firstChild
     while (child != null) {
@@ -186,6 +206,7 @@ internal fun chatMarkdownDisplayText(source: String): String {
       -> newline()
 
       is TableCell -> out.append(' ')
+
       else -> Unit
     }
   }
@@ -397,11 +418,12 @@ private fun RenderCommonMarkBlock(
       val anchor = rememberChatReaderAnchor()
       val level = current.level.coerceIn(1, 6)
       // Apple HIG: headings need breathing room. More space before large headings.
-      val topSpacing = when {
-        level <= 2 -> 16.dp
-        level <= 4 -> 12.dp
-        else -> 8.dp
-      }
+      val topSpacing =
+        when {
+          level <= 2 -> 16.dp
+          level <= 4 -> 12.dp
+          else -> 8.dp
+        }
       // Headings carry LaTeX too; the shared renderer keeps the formula inline
       // at the heading's own size instead of printing the raw `$...$`.
       RenderChatInlineText(
@@ -704,7 +726,10 @@ private fun RenderChatInlineText(
     buildAnnotatedString {
       segments.forEach { segment ->
         when (segment) {
-          is InlineLatexSegment.Text -> append(styled.subSequence(segment.start, segment.end))
+          is InlineLatexSegment.Text -> {
+            append(styled.subSequence(segment.start, segment.end))
+          }
+
           is InlineLatexSegment.Math -> {
             if (resolved.containsKey(segment.latex)) {
               appendInlineContent(segment.latex, segment.latex)
@@ -928,8 +953,7 @@ private fun RenderTableBlock(
                           strokeWidth = 0.75.dp.toPx(),
                         )
                       }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    }.padding(horizontal = 14.dp, vertical = 11.dp),
               ) {
                 // Cells carry inline math constantly (condition tables), so they get
                 // the same inline renderer the paragraph path uses.
@@ -970,11 +994,12 @@ private fun RenderTableBlock(
             onClick = {
               scope.launch {
                 val saved = runCatching { saveChatTableCsv(context, tableCsv) }.isSuccess
-                Toast.makeText(
-                  context,
-                  if (saved) "表格已保存到下载" else "表格保存失败",
-                  Toast.LENGTH_SHORT,
-                ).show()
+                Toast
+                  .makeText(
+                    context,
+                    if (saved) "表格已保存到下载" else "表格保存失败",
+                    Toast.LENGTH_SHORT,
+                  ).show()
               }
             },
             modifier = Modifier.size(34.dp),
@@ -1003,7 +1028,13 @@ private fun chatTableColumnWidths(
   if (floor * maxCols >= available) return List(maxCols) { floor.dp }
   val weights =
     (0 until maxCols).map { index ->
-      val longest = rows.maxOfOrNull { row -> row.cells.getOrNull(index)?.text?.length ?: 0 } ?: 0
+      val longest =
+        rows.maxOfOrNull { row ->
+          row.cells
+            .getOrNull(index)
+            ?.text
+            ?.length ?: 0
+        } ?: 0
       longest.coerceIn(4, 64).toFloat()
     }
   val totalWeight = weights.sum().takeIf { it > 0f } ?: maxCols.toFloat()
@@ -1029,7 +1060,12 @@ private fun chatTableMarkdownRow(
   maxCols: Int,
 ): String =
   (0 until maxCols).joinToString(" | ", prefix = "| ", postfix = " |") { index ->
-    row.cells.getOrNull(index)?.text.orEmpty().replace("\n", "<br>").replace("|", "\\|")
+    row.cells
+      .getOrNull(index)
+      ?.text
+      .orEmpty()
+      .replace("\n", "<br>")
+      .replace("|", "\\|")
   }
 
 private fun chatTableCsv(
@@ -1042,7 +1078,14 @@ private fun chatTableCsv(
     rows.forEach { row ->
       for (index in 0 until maxCols) {
         if (index > 0) append(',')
-        append(chatTableCsvField(row.cells.getOrNull(index)?.text.orEmpty()))
+        append(
+          chatTableCsvField(
+            row.cells
+              .getOrNull(index)
+              ?.text
+              .orEmpty(),
+          ),
+        )
       }
       append("\r\n")
     }
@@ -1744,10 +1787,15 @@ private fun headingStyle(
     // MiSans Bold is heavier than PingFang Bold — use SemiBold for large headings
     // to match Apple's perceived weight. H3+ keep Bold since they're small enough.
     1 -> baseCallout.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+
     2 -> baseCallout.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+
     3 -> baseCallout.copy(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
+
     4 -> baseCallout.copy(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
+
     5 -> baseCallout.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+
     else -> baseCallout.copy(fontWeight = FontWeight.SemiBold)
   }
 

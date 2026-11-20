@@ -399,8 +399,7 @@ internal const val MAX_APP_TEXT_SCALE = 1.60f
 internal const val DEFAULT_APP_TEXT_SCALE = 1f
 internal const val APP_TEXT_SCALE_STEP = 0.05f
 
-internal fun appTextScaleSteps(): Int =
-  ((MAX_APP_TEXT_SCALE - MIN_APP_TEXT_SCALE) / APP_TEXT_SCALE_STEP).roundToInt() - 1
+internal fun appTextScaleSteps(): Int = ((MAX_APP_TEXT_SCALE - MIN_APP_TEXT_SCALE) / APP_TEXT_SCALE_STEP).roundToInt() - 1
 
 /**
  * Rescales sp units for [content] by [scale] on top of the system font scale.

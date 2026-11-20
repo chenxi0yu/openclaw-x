@@ -54,8 +54,7 @@ internal fun clawPageFade(): ContentTransform =
  * Emphasized decelerate: the card leaves fast and settles long, which reads as weight. A linear
  * or stiff spring rate is what made the switch look like a snap between rows.
  */
-internal fun clawSelectionTravel(): AnimationSpec<Float> =
-  tween(SELECTION_TRAVEL_MS, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
+internal fun clawSelectionTravel(): AnimationSpec<Float> = tween(SELECTION_TRAVEL_MS, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
 
 /**
  * Sidebar destination hand-off budget: selection travel and the page fade run together, and the

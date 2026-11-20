@@ -67,9 +67,10 @@ internal fun ChatTextBlockReveal(
   // afterwards would leave every answer block on its own offscreen buffer.
   val revealModifier =
     if (progress < 1f) {
-      val modifier = Modifier.graphicsLayer {
-        alpha = startAlpha + (1f - startAlpha) * progress
-      }
+      val modifier =
+        Modifier.graphicsLayer {
+          alpha = startAlpha + (1f - startAlpha) * progress
+        }
       if (useBlur) modifier.textBlockRevealBlur(blurFraction(progress)) else modifier
     } else {
       Modifier

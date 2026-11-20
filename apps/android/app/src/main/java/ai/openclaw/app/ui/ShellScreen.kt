@@ -44,21 +44,17 @@ import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
 import ai.openclaw.app.ui.design.ClawTopBarContentHeight
-import ai.openclaw.app.ui.design.clawBackdropTopBar
-import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.LocalClawHapticsEnabled
 import ai.openclaw.app.ui.design.LucideComposerBarIcon
 import ai.openclaw.app.ui.design.OpenClawMascot
-import ai.openclaw.app.ui.design.SIDEBAR_BLUR_MS
-import ai.openclaw.app.ui.design.SIDEBAR_BLUR_START_DP
 import ai.openclaw.app.ui.design.SIDEBAR_HANDOFF_MS
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.clawBackdropTopBar
 import ai.openclaw.app.ui.design.clawPageFade
 import ai.openclaw.app.ui.design.clawPagePush
+import ai.openclaw.app.ui.design.rememberClawBackdrop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -120,8 +116,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -136,15 +132,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,11 +162,9 @@ internal enum class Tab {
   Dashboard,
 }
 
-private fun startupTab(raw: String): Tab =
-  runCatching { Tab.valueOf(raw) }.getOrDefault(Tab.Chat)
+private fun startupTab(raw: String): Tab = runCatching { Tab.valueOf(raw) }.getOrDefault(Tab.Chat)
 
-private fun startupSettingsRoute(raw: String): SettingsRoute =
-  runCatching { SettingsRoute.valueOf(raw) }.getOrDefault(SettingsRoute.Home)
+private fun startupSettingsRoute(raw: String): SettingsRoute = runCatching { SettingsRoute.valueOf(raw) }.getOrDefault(SettingsRoute.Home)
 
 private val shellContentInsets: WindowInsets
   @Composable get() = WindowInsets.safeDrawing
@@ -376,16 +369,8 @@ fun ShellScreen(
             nav.activeTab == Tab.Sessions -> SidebarDestination.Threads
             else -> null
           }
-        // Blur pull-in for the sidebar hand-off: the page arrives soft and sharpens while the
-        // drawer retracts. A token drives it so Back and the overview cards keep the plain fade.
-        val handoffBlur = remember { Animatable(0f) }
         var handoffToken by remember { mutableIntStateOf(0) }
         val sidebarAnimationsEnabled = rememberSystemAnimationsEnabled()
-        LaunchedEffect(handoffToken) {
-          if (handoffToken == 0 || !sidebarAnimationsEnabled) return@LaunchedEffect
-          handoffBlur.snapTo(SIDEBAR_BLUR_START_DP)
-          handoffBlur.animateTo(0f, tween(SIDEBAR_BLUR_MS, easing = LinearOutSlowInEasing))
-        }
         val selectSidebarDestination: (SidebarDestination) -> Unit = { destination ->
           when (destination) {
             SidebarDestination.Settings -> nav.openSettingsRoute(SettingsRoute.Home)
@@ -469,18 +454,7 @@ fun ShellScreen(
             // panels fighting.
             AnimatedContent(
               targetState = nav.activeTab,
-              modifier =
-                Modifier
-                  .fillMaxSize()
-                  .graphicsLayer {
-                    // Only while the hand-off is actually soft: a lingering render effect would
-                    // keep the whole page on an offscreen buffer.
-                    val blurRadiusDp = handoffBlur.value
-                    if (blurRadiusDp > 0f) {
-                      val radiusPx = blurRadiusDp.dp.toPx()
-                      renderEffect = BlurEffect(radiusPx, radiusPx)
-                    }
-                  },
+              modifier = Modifier.fillMaxSize(),
               transitionSpec = { clawPageFade() },
               label = "shell tab",
             ) { activeTab ->
@@ -1812,7 +1786,10 @@ private fun SettingsHomeScreen(
         if (listState.firstVisibleItemIndex > 0) {
           1f
         } else {
-          val headerSize = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size ?: 1
+          val headerSize =
+            listState.layoutInfo.visibleItemsInfo
+              .firstOrNull { it.index == 0 }
+              ?.size ?: 1
           (listState.firstVisibleItemScrollOffset / (headerSize * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
         }
       }
@@ -1826,7 +1803,10 @@ private fun SettingsHomeScreen(
           if (listState.firstVisibleItemIndex > 0) {
             1f
           } else {
-            val headerSize = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size ?: 1
+            val headerSize =
+              listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == 0 }
+                ?.size ?: 1
             (listState.firstVisibleItemScrollOffset / (headerSize * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
           }
         (1f - progress / 0.5f).coerceIn(0f, 1f)
@@ -1880,207 +1860,216 @@ private fun SettingsHomeScreen(
             }
           }
 
-      item {
-        ProfilePanel(
-          profile = gatewayProfile,
-          loadAvatar = { viewModel.loadGatewayProfileAvatar() },
-          onClick = { onRouteChange(SettingsRoute.Profile) },
-          onAbout = { onRouteChange(SettingsRoute.About) },
-        )
-      }
+          item {
+            ProfilePanel(
+              profile = gatewayProfile,
+              loadAvatar = { viewModel.loadGatewayProfileAvatar() },
+              onClick = { onRouteChange(SettingsRoute.Profile) },
+              onAbout = { onRouteChange(SettingsRoute.About) },
+            )
+          }
 
-      // Right-hand text is a status, never an explanation: at most ~3 glyphs.
-      // Descriptive subtitles ("设置、状态和修复", "版本和更新") stay hidden.
-      val gatewayShort =
-        when {
-          gatewayConnectionDisplay.isConnected -> "已连接"
-          gatewayConnectionDisplay.statusText.contains("onnect", true) -> "连接中"
-          gatewayConnectionDisplay.statusText.contains("air", true) -> "配对中"
-          gatewayConnectionDisplay.statusText.contains("uth", true) -> "需认证"
-          else -> "未连接"
-        }
-      val nodesShort =
-        when {
-          nodesDevicesSummary.pendingDevices.isNotEmpty() -> "待配对"
-          nodesDevicesSummary.nodes.isNotEmpty() -> "${nodesDevicesSummary.nodes.count { it.connected }}/${nodesDevicesSummary.nodes.size}"
-          nodesDevicesSummary.pairedDevices.isNotEmpty() -> "${nodesDevicesSummary.pairedDevices.size} 台"
-          else -> "无"
-        }
-      val channelsShort =
-        when {
-          channelsState.errorText != null -> "异常"
-          channelsSummary == null -> "—"
-          channelsSummary.channels.isEmpty() -> "无"
-          else -> "${channelsSummary.channels.count { it.connected || it.running }}/${channelsSummary.channels.size}"
-        }
-      val skillsShort =
-        when {
-          skillsState.errorText != null -> "异常"
-          skillsSummary == null -> "—"
-          skillsSummary.skills.isEmpty() -> "无"
-          else -> {
-            val ready =
-              skillsSummary.skills.count {
-                !it.disabled && it.eligible && !it.blockedByAllowlist && !it.blockedByAgentFilter && it.missingCount == 0
-              }
+          // Right-hand text is a status, never an explanation: at most ~3 glyphs.
+          // Descriptive subtitles ("设置、状态和修复", "版本和更新") stay hidden.
+          val gatewayShort =
             when {
-              ready == skillsSummary.skills.size -> "就绪"
-              ready > 0 -> "部分"
-              else -> "异常"
+              gatewayConnectionDisplay.isConnected -> "已连接"
+              gatewayConnectionDisplay.statusText.contains("onnect", true) -> "连接中"
+              gatewayConnectionDisplay.statusText.contains("air", true) -> "配对中"
+              gatewayConnectionDisplay.statusText.contains("uth", true) -> "需认证"
+              else -> "未连接"
+            }
+          val nodesShort =
+            when {
+              nodesDevicesSummary.pendingDevices.isNotEmpty() -> "待配对"
+              nodesDevicesSummary.nodes.isNotEmpty() -> "${nodesDevicesSummary.nodes.count { it.connected }}/${nodesDevicesSummary.nodes.size}"
+              nodesDevicesSummary.pairedDevices.isNotEmpty() -> "${nodesDevicesSummary.pairedDevices.size} 台"
+              else -> "无"
+            }
+          val channelsShort =
+            when {
+              channelsState.errorText != null -> "异常"
+              channelsSummary == null -> "—"
+              channelsSummary.channels.isEmpty() -> "无"
+              else -> "${channelsSummary.channels.count { it.connected || it.running }}/${channelsSummary.channels.size}"
+            }
+          val skillsShort =
+            when {
+              skillsState.errorText != null -> {
+                "异常"
+              }
+
+              skillsSummary == null -> {
+                "—"
+              }
+
+              skillsSummary.skills.isEmpty() -> {
+                "无"
+              }
+
+              else -> {
+                val ready =
+                  skillsSummary.skills.count {
+                    !it.disabled && it.eligible && !it.blockedByAllowlist && !it.blockedByAgentFilter && it.missingCount == 0
+                  }
+                when {
+                  ready == skillsSummary.skills.size -> "就绪"
+                  ready > 0 -> "部分"
+                  else -> "异常"
+                }
+              }
+            }
+          val workshopPending = skillWorkshopSummary.proposals.count { it.status == "pending" }
+          val workshopShort =
+            when {
+              workshopPending > 0 -> "$workshopPending 项"
+              skillWorkshopSummary.proposals.any { it.status == "quarantined" || it.status == "stale" } -> "保留"
+              skillWorkshopSummary.proposals.any { it.status == "applied" } -> "已应用"
+              skillWorkshopSummary.proposals.isEmpty() -> "无"
+              else -> "${skillWorkshopSummary.proposals.size} 项"
+            }
+          val usageShort =
+            when {
+              usageState.errorText != null -> "异常"
+              usageSummary == null -> "—"
+              usageSummary.providers.isEmpty() -> "无数据"
+              else -> "${usageSummary.providers.size} 家"
+            }
+
+          val settingsRows =
+            listOf(
+              SettingsRow(
+                SettingsRoute.Gateway,
+                verbatimText(gatewayShort),
+                status = gatewayConnectionDisplay.isConnected,
+              ),
+              SettingsRow(SettingsRoute.NodesDevices, verbatimText(nodesShort), status = nodesDevicesStatus(nodesDevicesSummary)),
+              SettingsRow(SettingsRoute.Channels, verbatimText(channelsShort), status = if (channelsState.errorText != null) false else channelsSummary?.let(::channelsStatus)),
+              SettingsRow(SettingsRoute.Agents, verbatimText(if (agents.isEmpty()) "无" else "${agents.size} 个"), status = agents.isNotEmpty()),
+              SettingsRow(
+                SettingsRoute.SystemAgent,
+                verbatimText(""),
+                status =
+                  when (systemAgentChatState.access) {
+                    SystemAgentChatAccess.Ready -> true
+                    SystemAgentChatAccess.CheckingGateway -> null
+                    else -> false
+                  },
+              ),
+              SettingsRow(
+                SettingsRoute.ProvidersModels,
+                verbatimText(
+                  when {
+                    readyProviderCount > 0 -> "就绪"
+                    unknownProviderCount > 0 -> "未知"
+                    else -> "检查"
+                  },
+                ),
+                status =
+                  when {
+                    !isConnected -> false
+                    readyProviderCount > 0 -> true
+                    unknownProviderCount > 0 -> null
+                    else -> false
+                  },
+              ),
+              SettingsRow(
+                SettingsRoute.Approvals,
+                verbatimText(if (pendingApprovalsCount == 0) "无" else "$pendingApprovalsCount 项"),
+                status = approvalsStatus(pendingApprovalsCount),
+              ),
+              SettingsRow(
+                SettingsRoute.CronJobs,
+                verbatimText(
+                  when {
+                    cronStatus.jobs == 0 -> "无"
+                    !cronStatus.enabled -> "关闭"
+                    else -> "${cronStatus.jobs} 项"
+                  },
+                ),
+                status = if (cronStatus.jobs > 0) cronStatus.enabled else null,
+              ),
+              SettingsRow(SettingsRoute.Usage, verbatimText(usageShort), status = if (usageState.errorText != null) false else true.takeIf { usageSummary?.providers?.isNotEmpty() == true }),
+              SettingsRow(SettingsRoute.Share, verbatimText("")),
+              SettingsRow(SettingsRoute.Skills, verbatimText(skillsShort), status = if (skillsState.errorText != null) false else skillsSummary?.skills?.let(::skillsStatus)),
+              SettingsRow(
+                SettingsRoute.SkillWorkshop,
+                verbatimText(workshopShort),
+                status = skillWorkshopStatus(skillWorkshopSummary),
+              ),
+              SettingsRow(
+                SettingsRoute.Dreaming,
+                verbatimText(
+                  when {
+                    dreamingSummary == null -> "—"
+                    !dreamingSummary.storeHealthy || !dreamingSummary.phaseSignalHealthy -> "注意"
+                    dreamingSummary.enabled -> "等待"
+                    else -> "关闭"
+                  },
+                ),
+                status = if (dreamingState.errorText != null) false else dreamingSummary?.let(::dreamingStatus),
+              ),
+              SettingsRow(SettingsRoute.Terminal, verbatimText(""), status = isConnected),
+              SettingsRow(SettingsRoute.Desktop, verbatimText(""), status = isConnected),
+              SettingsRow(SettingsRoute.Voice, verbatimText(if (speakerEnabled) "开启" else "静音")),
+              SettingsRow(SettingsRoute.Notifications, verbatimText(if (notificationForwardingEnabled) "智能" else "关闭")),
+              SettingsRow(SettingsRoute.PhoneCapabilities, verbatimText(if (cameraEnabled) "启用" else "锁定"), status = !cameraEnabled),
+              SettingsRow(
+                SettingsRoute.Appearance,
+                verbatimText(appearanceThemeSummary(appearanceThemeMode)),
+              ),
+              SettingsRow(
+                SettingsRoute.AppUpdate,
+                verbatimText(if (pendingAppUpdate != null) "新版本" else ""),
+                status = if (pendingAppUpdate != null) true else null,
+              ),
+              SettingsRow(SettingsRoute.Health, verbatimText(""), status = isConnected),
+            ).filter { it.route.isAvailable(desktopObserveAvailable) }
+
+          settingsSections(settingsRows).forEach { section ->
+            item {
+              SettingsSectionTitle(section.title)
+            }
+            item {
+              SettingsGroup(rows = section.rows, onOpen = onRouteChange)
             }
           }
-        }
-      val workshopPending = skillWorkshopSummary.proposals.count { it.status == "pending" }
-      val workshopShort =
-        when {
-          workshopPending > 0 -> "$workshopPending 项"
-          skillWorkshopSummary.proposals.any { it.status == "quarantined" || it.status == "stale" } -> "保留"
-          skillWorkshopSummary.proposals.any { it.status == "applied" } -> "已应用"
-          skillWorkshopSummary.proposals.isEmpty() -> "无"
-          else -> "${skillWorkshopSummary.proposals.size} 项"
-        }
-      val usageShort =
-        when {
-          usageState.errorText != null -> "异常"
-          usageSummary == null -> "—"
-          usageSummary.providers.isEmpty() -> "无数据"
-          else -> "${usageSummary.providers.size} 家"
-        }
 
-      val settingsRows =
-        listOf(
-          SettingsRow(
-            SettingsRoute.Gateway,
-            verbatimText(gatewayShort),
-            status = gatewayConnectionDisplay.isConnected,
-          ),
-          SettingsRow(SettingsRoute.NodesDevices, verbatimText(nodesShort), status = nodesDevicesStatus(nodesDevicesSummary)),
-          SettingsRow(SettingsRoute.Channels, verbatimText(channelsShort), status = if (channelsState.errorText != null) false else channelsSummary?.let(::channelsStatus)),
-          SettingsRow(SettingsRoute.Agents, verbatimText(if (agents.isEmpty()) "无" else "${agents.size} 个"), status = agents.isNotEmpty()),
-          SettingsRow(
-            SettingsRoute.SystemAgent,
-            verbatimText(""),
-            status =
-              when (systemAgentChatState.access) {
-                SystemAgentChatAccess.Ready -> true
-                SystemAgentChatAccess.CheckingGateway -> null
-                else -> false
-              },
-          ),
-          SettingsRow(
-            SettingsRoute.ProvidersModels,
-            verbatimText(
-              when {
-                readyProviderCount > 0 -> "就绪"
-                unknownProviderCount > 0 -> "未知"
-                else -> "检查"
-              },
-            ),
-            status =
-              when {
-                !isConnected -> false
-                readyProviderCount > 0 -> true
-                unknownProviderCount > 0 -> null
-                else -> false
-              },
-          ),
-          SettingsRow(
-            SettingsRoute.Approvals,
-            verbatimText(if (pendingApprovalsCount == 0) "无" else "$pendingApprovalsCount 项"),
-            status = approvalsStatus(pendingApprovalsCount),
-          ),
-          SettingsRow(
-            SettingsRoute.CronJobs,
-            verbatimText(
-              when {
-                cronStatus.jobs == 0 -> "无"
-                !cronStatus.enabled -> "关闭"
-                else -> "${cronStatus.jobs} 项"
-              },
-            ),
-            status = if (cronStatus.jobs > 0) cronStatus.enabled else null,
-          ),
-          SettingsRow(SettingsRoute.Usage, verbatimText(usageShort), status = if (usageState.errorText != null) false else true.takeIf { usageSummary?.providers?.isNotEmpty() == true }),
-          SettingsRow(SettingsRoute.Share, verbatimText("")),
-          SettingsRow(SettingsRoute.Skills, verbatimText(skillsShort), status = if (skillsState.errorText != null) false else skillsSummary?.skills?.let(::skillsStatus)),
-          SettingsRow(
-            SettingsRoute.SkillWorkshop,
-            verbatimText(workshopShort),
-            status = skillWorkshopStatus(skillWorkshopSummary),
-          ),
-          SettingsRow(
-            SettingsRoute.Dreaming,
-            verbatimText(
-              when {
-                dreamingSummary == null -> "—"
-                !dreamingSummary.storeHealthy || !dreamingSummary.phaseSignalHealthy -> "注意"
-                dreamingSummary.enabled -> "等待"
-                else -> "关闭"
-              },
-            ),
-            status = if (dreamingState.errorText != null) false else dreamingSummary?.let(::dreamingStatus),
-          ),
-          SettingsRow(SettingsRoute.Terminal, verbatimText(""), status = isConnected),
-          SettingsRow(SettingsRoute.Desktop, verbatimText(""), status = isConnected),
-          SettingsRow(SettingsRoute.Voice, verbatimText(if (speakerEnabled) "开启" else "静音")),
-          SettingsRow(SettingsRoute.Notifications, verbatimText(if (notificationForwardingEnabled) "智能" else "关闭")),
-          SettingsRow(SettingsRoute.PhoneCapabilities, verbatimText(if (cameraEnabled) "启用" else "锁定"), status = !cameraEnabled),
-          SettingsRow(
-            SettingsRoute.Appearance,
-            verbatimText(appearanceThemeSummary(appearanceThemeMode)),
-          ),
-          SettingsRow(
-            SettingsRoute.AppUpdate,
-            verbatimText(if (pendingAppUpdate != null) "新版本" else ""),
-            status = if (pendingAppUpdate != null) true else null,
-          ),
-          SettingsRow(SettingsRoute.Health, verbatimText(""), status = isConnected),
-        ).filter { it.route.isAvailable(desktopObserveAvailable) }
+          item {
+            SettingsSectionTitle(nativeText("Account"))
+          }
+          item {
+            SettingsHomeCard {
+              SettingsListRow(
+                title = nativeText("Sign Out"),
+                value = nativeText(""),
+                icon = Icons.AutoMirrored.Filled.ExitToApp,
+                tint = SettingsTileGrey,
+                opensRoute = false,
+                onClick = viewModel::pairNewGateway,
+              )
+            }
+          }
 
-      settingsSections(settingsRows).forEach { section ->
-        item {
-          SettingsSectionTitle(section.title)
-        }
-        item {
-          SettingsGroup(rows = section.rows, onOpen = onRouteChange)
-        }
-      }
+          item {
+            SettingsSectionTitle(nativeText("Licenses"))
+          }
+          item {
+            SettingsGroup(
+              rows = listOf(SettingsRow(SettingsRoute.Licenses, verbatimText(""))),
+              onOpen = onRouteChange,
+            )
+          }
 
-      item {
-        SettingsSectionTitle(nativeText("Account"))
-      }
-      item {
-        SettingsHomeCard {
-          SettingsListRow(
-            title = nativeText("Sign Out"),
-            value = nativeText(""),
-            icon = Icons.AutoMirrored.Filled.ExitToApp,
-            tint = SettingsTileGrey,
-            opensRoute = false,
-            onClick = viewModel::pairNewGateway,
-          )
-        }
-      }
-
-      item {
-        SettingsSectionTitle(nativeText("Licenses"))
-      }
-      item {
-        SettingsGroup(
-          rows = listOf(SettingsRow(SettingsRoute.Licenses, verbatimText(""))),
-          onOpen = onRouteChange,
-        )
-      }
-
-      item {
-        Text(
-          modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-          text = nativeString("OpenClaw \${BuildConfig.VERSION_NAME} (\${BuildConfig.VERSION_CODE})", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-          style = ClawTheme.type.caption.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
-          color = ClawTheme.colors.textMuted,
-          textAlign = TextAlign.Center,
-        )
-      }
+          item {
+            Text(
+              modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+              text = nativeString("OpenClaw \${BuildConfig.VERSION_NAME} (\${BuildConfig.VERSION_CODE})", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+              style = ClawTheme.type.caption.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
+              color = ClawTheme.colors.textMuted,
+              textAlign = TextAlign.Center,
+            )
+          }
         }
       }
     }
@@ -2100,7 +2089,12 @@ private fun SettingsHomeScreen(
         )
       }
       Box(
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = statusBarHeight).height(ClawTopBarContentHeight).fillMaxWidth(),
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = statusBarHeight)
+            .height(ClawTopBarContentHeight)
+            .fillMaxWidth(),
         contentAlignment = Alignment.Center,
       ) {
         Text(
@@ -2530,16 +2524,19 @@ private fun settingsRouteTint(route: SettingsRoute): Color =
     SettingsRoute.PhoneCapabilities,
     SettingsRoute.Share,
     -> SettingsTileBlue
+
     SettingsRoute.Channels,
     SettingsRoute.Notifications,
     SettingsRoute.Voice,
     SettingsRoute.Approvals,
     -> SettingsTileRed
+
     SettingsRoute.Agents,
     SettingsRoute.SystemAgent,
     SettingsRoute.Dreaming,
     SettingsRoute.Appearance,
     -> SettingsTilePurple
+
     SettingsRoute.ProvidersModels,
     SettingsRoute.Usage,
     SettingsRoute.Skills,
@@ -2547,7 +2544,9 @@ private fun settingsRouteTint(route: SettingsRoute): Color =
     SettingsRoute.AppUpdate,
     SettingsRoute.Health,
     -> SettingsTileGreen
+
     SettingsRoute.CronJobs -> SettingsTileYellow
+
     else -> SettingsTileGrey
   }
 

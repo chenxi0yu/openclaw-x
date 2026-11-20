@@ -23,13 +23,21 @@ import kotlinx.serialization.json.contentOrNull
  */
 private const val CHAT_LIVE_TOOL_CALL_MAX_AGE_MS = 10 * 60 * 1000L
 
-internal sealed class ChatTimelineItem {  data class Message(
+internal sealed class ChatTimelineItem {
+  data class Message(
     val message: ChatMessage,
     val turnBoundary: Boolean = message.turnBoundary,
     /** Elapsed time of the completed agent turn this message concludes; shown next to the timestamp. */
     val workDurationMs: Long? = null,
     /** False for mid-chain assistant rows: one clock per chain, at the final message. */
     val showTimestamp: Boolean = true,
+    /**
+     * The reply that closes its turn: the run settled and nothing newer in the
+     * turn is still chain work. Only this row owns the copy/share/retry bar —
+     * prose the agent emits mid-chain is narration, and a turn that is still
+     * running (or ended on a tool run) has no finished answer.
+     */
+    val isTurnFinal: Boolean = false,
   ) : ChatTimelineItem()
 
   /** Durable queued/failed offline command shown below the transcript until acked or deleted. */
@@ -111,6 +119,7 @@ internal sealed class ChatTimelineItem {  data class Message(
    * [text] stays empty while the gateway has streamed no reasoning yet; the row
    * then falls back to the plain typing indicator.
    */
+
   /**
    * A run of chain rows (reasoning / tools) that already sits above answer
    * prose. Long turns bury the answer, so the finished part of the run folds
@@ -120,6 +129,10 @@ internal sealed class ChatTimelineItem {  data class Message(
     val key: String,
     /** Oldest first: the order the rows used to render in, top to bottom. */
     val steps: List<ChatTimelineItem>,
+    /** Live run: the summary starts expanded and folds once answer prose lands. */
+    val live: Boolean = false,
+    /** Live viewport size; null means the expanded group shows every step. */
+    val visibleLimit: Int? = null,
   ) : ChatTimelineItem()
 
   data class Thinking(
@@ -140,7 +153,11 @@ private fun transcriptToolCallIds(messages: List<ChatMessage>): Set<String> {
   val ids = HashSet<String>()
   messages.forEach { message ->
     message.content.forEach { part ->
-      val toolCallId = part.toolActivity?.toolCallId?.trim().takeIf { !it.isNullOrEmpty() }
+      val toolCallId =
+        part.toolActivity
+          ?.toolCallId
+          ?.trim()
+          .takeIf { !it.isNullOrEmpty() }
       if (toolCallId != null) ids.add(toolCallId)
     }
   }
@@ -148,7 +165,10 @@ private fun transcriptToolCallIds(messages: List<ChatMessage>): Set<String> {
 }
 
 /** Prefix overlap used to hide a persisted copy while its live row is mounted. */
-private fun thinkingTextsOverlap(left: String, right: String): Boolean {
+private fun thinkingTextsOverlap(
+  left: String,
+  right: String,
+): Boolean {
   val a = left.trim()
   val b = right.trim()
   if (a.isEmpty() || b.isEmpty()) return false
@@ -177,6 +197,7 @@ internal fun buildChatTimeline(
   outboxItems: List<ChatOutboxItem> = emptyList(),
   recoveryOutboxItems: List<ChatOutboxItem> = emptyList(),
   questions: List<ChatQuestionPrompt> = emptyList(),
+  processPreviewLines: Int = 4,
 ): ChatTimeline {
   // Preserve the exact stream prefix. Trimming every snapshot changes the
   // parser input while the model is writing markdown and can make the live row
@@ -205,7 +226,7 @@ internal fun buildChatTimeline(
     } else {
       val cutoff = newestSettledToolMs - CHAT_LIVE_TOOL_CALL_MAX_AGE_MS
       pendingToolCalls.filter { it.startedAtMs >= cutoff }
-    }
+    }.distinctBy { it.toolCallId.trim() }
   val runningIds = livePendingToolCalls.filterNot { it.done }.mapTo(HashSet()) { it.toolCallId }
   val liveToolCalls = livePendingToolCalls.filterNot { it.toolCallId in settledToolCallIds }
   val visibleSubagents = visibleSubagentActivities(subagentActivities.values)
@@ -242,18 +263,21 @@ internal fun buildChatTimeline(
   // made the thinking jump from the live tail into the transcript mid-stream.
   val liveThinkingTexts =
     buildList {
-        if (hasLivePhases) {
-          livePhaseItems.filterIsInstance<ChatTimelineItem.Thinking>().forEach { add(it.text) }
-        }
-        liveThinking?.let(::add)
+      if (hasLivePhases) {
+        livePhaseItems.filterIsInstance<ChatTimelineItem.Thinking>().forEach { add(it.text) }
       }
-      .map(String::trim)
+      liveThinking?.let(::add)
+    }.map(String::trim)
       .filter(String::isNotEmpty)
       .distinct()
   val transcriptItems = buildTranscriptTimeline(messages).asReversed()
   val newestUserIndex =
     transcriptItems.indexOfFirst { item ->
-      (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
+      (item as? ChatTimelineItem.Message)
+        ?.message
+        ?.role
+        ?.trim()
+        ?.equals("user", ignoreCase = true) == true
     }
   val visibleTranscriptItems =
     if (liveTurnActive && (liveThinkingTexts.isNotEmpty() || phaseToolIds.isNotEmpty())) {
@@ -263,10 +287,12 @@ internal fun buildChatTimeline(
         transcriptItems.mapIndexedNotNull { index, item ->
           val inCurrentTurn = index < newestUserIndex
           when {
-            inCurrentTurn && item is ChatTimelineItem.Thinking ->
+            inCurrentTurn && item is ChatTimelineItem.Thinking -> {
               item.takeIf { persisted ->
                 liveThinkingTexts.none { live -> thinkingTextsOverlap(live, persisted.text) }
               }
+            }
+
             // The live phase block owns these tool rows while the run is live;
             // hide the persisted copy here or the turn renders as two stacked
             // blocks (all tools above all thinking) instead of interleaved.
@@ -274,7 +300,10 @@ internal fun buildChatTimeline(
               val remaining = item.tools.filterNot { it.toolCallId in phaseToolIds }
               if (remaining.isEmpty()) null else item.copy(tools = remaining)
             }
-            else -> item
+
+            else -> {
+              item
+            }
           }
         }
       }
@@ -297,70 +326,75 @@ internal fun buildChatTimeline(
       emptySet()
     }
   val effectiveRunningIds = runningIds + currentTurnUnfinishedToolIds
-  val items =
+  val rawItems =
     // reverseLayout: index 0 renders bottom-most; queued commands are the newest user input.
-    foldFinishedChainSteps(
-      buildList {
-          questions.asReversed().forEach { prompt -> add(ChatTimelineItem.QuestionPrompt(prompt)) }
-          outboxItems.asReversed().forEach { item -> add(ChatTimelineItem.OutboxCommand(item)) }
-          recoveryOutboxItems.asReversed().forEach { item -> add(ChatTimelineItem.RecoveryOutboxCommand(item)) }
-          if (recoveryOutboxItems.isNotEmpty()) add(ChatTimelineItem.OutboxRecoveryHeader(recoveryOutboxItems.size))
-          if (hasLivePhases) {
-            addAll(livePhaseItems)
-            if (visibleSubagents.activities.isNotEmpty()) {
-              add(
-                ChatTimelineItem.SubagentActivity(
-                  activities = visibleSubagents.activities,
-                  moreWorkingCount = visibleSubagents.moreWorkingCount,
-                ),
-              )
-            }
-            val orphanToolCalls = liveToolCalls.filterNot { it.toolCallId in phaseToolIds }
-            if (orphanToolCalls.isNotEmpty()) {
-              add(ChatTimelineItem.PendingTools(orphanToolCalls, key = "tools:orphan"))
-            }
-          } else {
-            if (stream != null) add(ChatTimelineItem.StreamingAssistant(stream))
-            if (liveToolCalls.isNotEmpty()) add(ChatTimelineItem.PendingTools(liveToolCalls))
-            if (visibleSubagents.activities.isNotEmpty()) {
-              add(
-                ChatTimelineItem.SubagentActivity(
-                  activities = visibleSubagents.activities,
-                  moreWorkingCount = visibleSubagents.moreWorkingCount,
-                ),
-              )
-            }
-            // Keep an activity row during the gap between a finished reasoning row and
-            // the first answer chunk; otherwise a buffered provider looks frozen.
-            // Use the same keys the phase builder uses so the first tool
-            // checkpoint moves this row instead of remounting it.
-            if (liveThinking != null) {
-              add(
-                ChatTimelineItem.Thinking(
-                  text = liveThinking,
-                  // Collapse the preview as soon as answer prose exists; keeping it
-                  // expanded for the whole run made the last thinking linger open
-                  // while the answer streamed (legacy stack has no phase diff).
-                  streaming = stream == null,
-                  key = "live-current",
-                ),
-              )
-            } else if ((pendingRunCount > 0 || turnWorking) && stream == null) {
-              add(ChatTimelineItem.Thinking(text = "", streaming = true, key = "live-waiting"))
-            }
+    buildList {
+        questions.asReversed().forEach { prompt -> add(ChatTimelineItem.QuestionPrompt(prompt)) }
+        outboxItems.asReversed().forEach { item -> add(ChatTimelineItem.OutboxCommand(item)) }
+        recoveryOutboxItems.asReversed().forEach { item -> add(ChatTimelineItem.RecoveryOutboxCommand(item)) }
+        if (recoveryOutboxItems.isNotEmpty()) add(ChatTimelineItem.OutboxRecoveryHeader(recoveryOutboxItems.size))
+        if (hasLivePhases) {
+          addAll(livePhaseItems)
+          if (visibleSubagents.activities.isNotEmpty()) {
+            add(
+              ChatTimelineItem.SubagentActivity(
+                activities = visibleSubagents.activities,
+                moreWorkingCount = visibleSubagents.moreWorkingCount,
+              ),
+            )
           }
-          addAll(visibleTranscriptItems)
+          val orphanToolCalls = liveToolCalls.filterNot { it.toolCallId in phaseToolIds }
+          if (orphanToolCalls.isNotEmpty()) {
+            add(ChatTimelineItem.PendingTools(orphanToolCalls, key = "tools:orphan"))
+          }
+        } else {
+          if (stream != null) add(ChatTimelineItem.StreamingAssistant(stream))
+          if (liveToolCalls.isNotEmpty()) add(ChatTimelineItem.PendingTools(liveToolCalls))
+          if (visibleSubagents.activities.isNotEmpty()) {
+            add(
+              ChatTimelineItem.SubagentActivity(
+                activities = visibleSubagents.activities,
+                moreWorkingCount = visibleSubagents.moreWorkingCount,
+              ),
+            )
+          }
+          // Keep an activity row during the gap between a finished reasoning row and
+          // the first answer chunk; otherwise a buffered provider looks frozen.
+          // Use the same keys the phase builder uses so the first tool
+          // checkpoint moves this row instead of remounting it.
+          if (liveThinking != null) {
+            add(
+              ChatTimelineItem.Thinking(
+                text = liveThinking,
+                // Collapse the preview as soon as answer prose exists; keeping it
+                // expanded for the whole run made the last thinking linger open
+                // while the answer streamed (legacy stack has no phase diff).
+                streaming = stream == null,
+                key = "live-current",
+              ),
+            )
+          } else if ((pendingRunCount > 0 || turnWorking) && stream == null) {
+            add(ChatTimelineItem.Thinking(text = "", streaming = true, key = "live-waiting"))
+          }
         }
-        .map { item ->
-          if (item !is ChatTimelineItem.CompletedTools) return@map item
-          if (effectiveRunningIds.isEmpty() || item.tools.none { it.toolCallId in effectiveRunningIds }) return@map item
-          item.copy(runningIds = effectiveRunningIds)
-        },
-      // Older turns stay folded during the live run too; only the newest turn is
-      // exempt (handled inside). Unfolding them while the answer streamed made the
-      // whole transcript re-layout on completion, which read as the reader's
-      // viewport jumping a screenful.
-      enabled = true,
+        addAll(visibleTranscriptItems)
+      }.map { item ->
+        if (item !is ChatTimelineItem.CompletedTools) return@map item
+        if (effectiveRunningIds.isEmpty() || item.tools.none { it.toolCallId in effectiveRunningIds }) return@map item
+        item.copy(runningIds = effectiveRunningIds)
+      }
+  val items =
+    markTurnFinalReplies(
+      foldFinishedChainSteps(
+        groupLiveProcessRows(
+          items = dedupeToolRows(rawItems),
+          maxRows = processPreviewLines,
+          enabled = liveTurnActive,
+        ),
+        enabled = true,
+        skipNewestTurn = liveTurnActive,
+      ),
+      liveTurnActive = liveTurnActive,
     )
   if (items.isEmpty()) {
     return ChatTimeline(
@@ -513,11 +547,11 @@ private fun buildLivePhaseItems(
 }
 
 /** Snapshot diff: a replacement buffer is the whole new phase, not a suffix. */
-private fun String.removePrefixOrSelf(prefix: String): String =
-  if (prefix.isNotEmpty() && startsWith(prefix)) removePrefix(prefix) else this
+private fun String.removePrefixOrSelf(prefix: String): String = if (prefix.isNotEmpty() && startsWith(prefix)) removePrefix(prefix) else this
 
-/** Chain rows long enough to earn a fold; shorter runs stay fully visible. */
-internal const val CHAT_STEP_FOLD_MIN = 3
+/** Any finished chain row earns a fold; keeping even one step open made short
+ * turns look like they never settled. */
+internal const val CHAT_STEP_FOLD_MIN = 1
 
 /** Rows that each count as one agent step when folding a long chain. */
 private fun ChatTimelineItem.isStepRow(): Boolean =
@@ -537,54 +571,64 @@ private fun ChatTimelineItem.isStepRow(): Boolean =
  */
 private fun ChatTimelineItem.isAnswerProseRow(): Boolean =
   when (this) {
-    is ChatTimelineItem.StreamingAssistant -> true
-    is ChatTimelineItem.Message ->
+    is ChatTimelineItem.StreamingAssistant -> {
+      true
+    }
+
+    is ChatTimelineItem.Message -> {
       message.role.trim().equals("assistant", ignoreCase = true) &&
         message.content.any { it.toolActivity == null && it.type == "text" && !it.text.isNullOrBlank() }
+    }
 
-    else -> false
+    else -> {
+      false
+    }
   }
 
 /**
- * Folds the finished chain rows above every answer into one expandable row.
+ * Folds each finished chain into one expandable row **in place**.
  *
- * A long turn (thinking -> tool -> thinking -> tool -> answer) buries the
- * answer, so once prose exists the rows above it collapse into a single
- * "多个步骤" summary that expands in place. Rows still being produced are never
- * folded: the scan only reaches above the newest answer row, which is why a
- * turn that is still thinking keeps showing its live row.
+ * A chain is the contiguous run of thinking/tool rows above an answer
+ * paragraph. Folding it where it happened preserves the agent's real order
+ * (thinking -> prose -> thinking -> tool -> thinking -> prose); moving all
+ * process rows to the top of the turn breaks that interleaving. A run that
+ * trails its text (a mixed message's own tool group) is not chain-above-prose,
+ * so it stays in place beside the text it belongs to.
+ *
+ * While the newest turn is live its rows are left untouched so the reader sees
+ * the chain as it happens; older turns still fold.
  */
 internal fun foldFinishedChainSteps(
   items: List<ChatTimelineItem>,
   enabled: Boolean = true,
+  /** The newest turn is still running: do not fold its rows. */
+  skipNewestTurn: Boolean = false,
 ): List<ChatTimelineItem> {
-  // The live turn keeps every step visible so the reader can follow
-  // thinking -> tool -> thinking -> answer in order instead of watching the
-  // chain collapse the moment prose starts.
   if (!enabled) return items
-  // Keep the newest turn's process whole. Folding it the moment its answer
-  // lands hides the thinking/tool sequence the reader just watched; older
-  // turns still collapse to keep deep history compact.
-  val newestUserIndex =
-    items.indexOfFirst { item ->
-      (item as? ChatTimelineItem.Message)?.message?.role?.trim()?.equals("user", ignoreCase = true) == true
+  val foldLimit =
+    if (skipNewestTurn) {
+      items.indexOfFirst { item ->
+        val message = (item as? ChatTimelineItem.Message)?.message
+        message?.role?.trim()?.equals("user", ignoreCase = true) == true
+      }.takeIf { it >= 0 } ?: 0
+    } else {
+      items.size
     }
   val folded = ArrayList<ChatTimelineItem>(items.size)
   var index = 0
   while (index < items.size) {
     val item = items[index]
-    if (!item.isAnswerProseRow()) {
+    if (index >= foldLimit || !item.isAnswerProseRow()) {
       folded.add(item)
       index++
       continue
     }
     var end = index + 1
-    while (end < items.size && items[end].isStepRow()) end++
+    while (end < foldLimit && items[end].isStepRow()) end++
     // reverseLayout renders higher indices further up, so the answer goes in
     // first and the fold rides above it.
     folded.add(item)
-    val newestTurn = newestUserIndex < 0 || index < newestUserIndex
-    if (!newestTurn && end - index - 1 >= CHAT_STEP_FOLD_MIN) {
+    if (end - index - 1 >= CHAT_STEP_FOLD_MIN) {
       val steps = items.subList(index + 1, end).reversed()
       folded.add(
         ChatTimelineItem.CollapsedSteps(
@@ -598,6 +642,156 @@ internal fun foldFinishedChainSteps(
     index = end
   }
   return folded
+}
+
+/**
+ * Marks the assistant reply that closes its turn; only that row may own the
+ * copy/share/retry bar. The bar's old gate (timestamp suppression) only looked
+ * ahead for a later assistant row, so mid-run narration briefly rendered as the
+ * finished answer. Turn settlement is the live-run facts, not an inference.
+ */
+internal fun markTurnFinalReplies(
+  items: List<ChatTimelineItem>,
+  liveTurnActive: Boolean,
+): List<ChatTimelineItem> {
+  val result = items.toMutableList()
+  var turnLive = liveTurnActive
+  var newerChainWork = false
+  var marked = false
+  items.forEachIndexed { index, item ->
+    val startsTurn =
+      when (item) {
+        is ChatTimelineItem.Message -> {
+          item.turnBoundary ||
+            item.message.role.trim().equals("user", ignoreCase = true) ||
+            item.message.isForwardedBoundary()
+        }
+
+        is ChatTimelineItem.CompletedTools -> {
+          item.turnBoundary
+        }
+
+        else -> {
+          false
+        }
+      }
+    if (startsTurn) {
+      // Only the newest turn can be running; every earlier turn is settled.
+      turnLive = false
+      newerChainWork = false
+      marked = false
+      return@forEachIndexed
+    }
+    if (item is ChatTimelineItem.CollapsedSteps || item.isStepRow()) {
+      newerChainWork = true
+      return@forEachIndexed
+    }
+    if (!marked && !turnLive && !newerChainWork && item is ChatTimelineItem.Message && item.isAnswerProseRow()) {
+      result[index] = item.copy(isTurnFinal = true)
+      marked = true
+    }
+  }
+  return result
+}
+
+/**
+ * Folds every chain inside the running turn, each in its own slot. The chain on
+ * the newest edge is the one the run is still appending to: it keeps the live
+ * viewport, follow-latest and the expanded start. Chains already closed by
+ * answer prose render like a finished turn's block. Previously any narration
+ * disabled grouping for the whole turn, so the rows after the first paragraph
+ * fell back to the old unfolded stack.
+ */
+private fun groupLiveProcessRows(
+  items: List<ChatTimelineItem>,
+  maxRows: Int,
+  enabled: Boolean,
+): List<ChatTimelineItem> {
+  if (!enabled) return items
+  val newestUserIndex =
+    items.indexOfFirst { item ->
+      (item as? ChatTimelineItem.Message)
+        ?.message
+        ?.role
+        ?.trim()
+        ?.equals("user", ignoreCase = true) == true
+    }
+  if (newestUserIndex <= 0) return items
+  val currentTurn = items.subList(0, newestUserIndex)
+  if (currentTurn.none { it.isStepRow() }) return items
+  val grouped = ArrayList<ChatTimelineItem>(currentTurn.size)
+  var index = 0
+  while (index < currentTurn.size) {
+    val item = currentTurn[index]
+    if (!item.isStepRow()) {
+      grouped.add(item)
+      index++
+      continue
+    }
+    var end = index + 1
+    while (end < currentTurn.size && currentTurn[end].isStepRow()) end++
+    val live = index == 0
+    val steps = currentTurn.subList(index, end).reversed()
+    grouped.add(
+      ChatTimelineItem.CollapsedSteps(
+        key = "steps:${chatTimelineItemKey(steps.first())}",
+        steps = steps,
+        live = live,
+        visibleLimit = maxRows.coerceAtLeast(1).takeIf { live },
+      ),
+    )
+    index = end
+  }
+  return buildList {
+    addAll(grouped)
+    addAll(items.subList(newestUserIndex, items.size))
+  }
+}
+
+/**
+ * Live phase rows and the transcript snapshot can both carry the same tool id.
+ * Keep the newer copy (reverseLayout iterates newest first) and reset at a turn
+ * boundary so a harness-local id reused by an older turn cannot hide history.
+ */
+private fun dedupeToolRows(items: List<ChatTimelineItem>): List<ChatTimelineItem> {
+  val seen = HashSet<String>()
+  return items.mapNotNull { item ->
+    when (item) {
+      is ChatTimelineItem.Message -> {
+        if (item.message.role.trim().equals("user", ignoreCase = true) ||
+          item.turnBoundary ||
+          item.message.isForwardedBoundary()
+        ) {
+          seen.clear()
+        }
+        item
+      }
+
+      is ChatTimelineItem.PendingTools -> {
+        val remaining =
+          item.toolCalls.filter { call ->
+            val id = call.toolCallId.trim()
+            id.isEmpty() || seen.add(id)
+          }
+        remaining.takeIf { it.isNotEmpty() }?.let { item.copy(toolCalls = it) }
+      }
+
+      is ChatTimelineItem.CompletedTools -> {
+        val remaining =
+          item.tools.filter { tool ->
+            val id = tool.toolCallId?.trim().orEmpty()
+            id.isEmpty() || seen.add(id)
+          }
+        val result = remaining.takeIf { it.isNotEmpty() }?.let { item.copy(tools = it) }
+        // The boundary row is the oldest row of this turn; clear only after it
+        // so its own tool cannot be re-admitted as a duplicate of the live copy.
+        if (item.turnBoundary) seen.clear()
+        result
+      }
+
+      else -> item
+    }
+  }
 }
 
 // Gateway projects sessions_send user inputs as assistant rows; they still start a new turn.
@@ -635,76 +829,76 @@ private fun ChatToolActivity.skillLearnedNotice(): SkillLearnedNoticeData? {
   return SkillLearnedNoticeData(skillName = skillName, proposalId = proposalId)
 }
 
-private fun kotlinx.serialization.json.JsonElement?.asStringOrNull(): String? =
-  (this as? JsonPrimitive)?.contentOrNull
+private fun kotlinx.serialization.json.JsonElement?.asStringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
 
 /** Build transcript rows in source order so hidden turn boundaries fence tool groups. */
 private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimelineItem> {
   val toolsByMessage = projectTranscriptToolActivity(messages)
-  val items = buildList {
-    val completedTools = mutableListOf<ChatToolActivity>()
-    var completedToolsKey: String? = null
-    var completedToolsTurnBoundary = false
-    var pendingTurnBoundary = false
+  val items =
+    buildList {
+      val completedTools = mutableListOf<ChatToolActivity>()
+      var completedToolsKey: String? = null
+      var completedToolsTurnBoundary = false
+      var pendingTurnBoundary = false
 
-    fun flushCompletedTools() {
-      if (completedTools.isEmpty()) return
-      completedTools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
-        add(
-          ChatTimelineItem.SkillLearnedNotice(
-            key = "${checkNotNull(completedToolsKey)}:${notice.proposalId ?: notice.skillName}",
-            skillName = notice.skillName,
-            proposalId = notice.proposalId,
-          ),
-        )
+      fun flushCompletedTools() {
+        if (completedTools.isEmpty()) return
+        completedTools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
+          add(
+            ChatTimelineItem.SkillLearnedNotice(
+              key = "${checkNotNull(completedToolsKey)}:${notice.proposalId ?: notice.skillName}",
+              skillName = notice.skillName,
+              proposalId = notice.proposalId,
+            ),
+          )
+        }
+        add(ChatTimelineItem.CompletedTools(checkNotNull(completedToolsKey), coalesceToolActivity(completedTools), completedToolsTurnBoundary))
+        completedTools.clear()
+        completedToolsKey = null
+        completedToolsTurnBoundary = false
       }
-      add(ChatTimelineItem.CompletedTools(checkNotNull(completedToolsKey), coalesceToolActivity(completedTools), completedToolsTurnBoundary))
-      completedTools.clear()
-      completedToolsKey = null
-      completedToolsTurnBoundary = false
-    }
 
-    messages.forEachIndexed { index, message ->
-      if (message.turnBoundary || message.isForwardedBoundary()) {
-        flushCompletedTools()
-        pendingTurnBoundary = true
-      }
-      val tools = toolsByMessage[index]
-      val hasVisibleContent = message.content.any { it.toolActivity == null }
-      // Empty or consumed result envelopes must not erase a pending turn boundary.
-      if (tools.isEmpty() && !hasVisibleContent && message.transcriptMarker == null) return@forEachIndexed
-      val key = message.entryId ?: message.idempotencyKey ?: message.id
-      if (tools.isNotEmpty() && !hasVisibleContent && message.transcriptMarker == null) {
-        if (completedTools.isEmpty()) {
-          completedToolsKey = key
-          completedToolsTurnBoundary = pendingTurnBoundary
-          pendingTurnBoundary = false
+      messages.forEachIndexed { index, message ->
+        if (message.turnBoundary || message.isForwardedBoundary()) {
+          flushCompletedTools()
+          pendingTurnBoundary = true
         }
-        completedTools.addAll(tools)
-      } else {
-        flushCompletedTools()
-        tools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
-          add(ChatTimelineItem.SkillLearnedNotice("$key:${notice.proposalId ?: notice.skillName}", notice.skillName, notice.proposalId))
-        }
-        val classified = classifyTranscriptMessage(message, index)
-        val reasoningRow = classified?.reasoningOnlyRow()
-        if (reasoningRow != null) {
-          add(reasoningRow)
-          pendingTurnBoundary = false
-        } else if (classified is ChatTimelineItem.Message) {
-          add(classified.copy(turnBoundary = pendingTurnBoundary || classified.turnBoundary))
-          pendingTurnBoundary = false
+        val tools = toolsByMessage[index]
+        val hasVisibleContent = message.content.any { it.toolActivity == null }
+        // Empty or consumed result envelopes must not erase a pending turn boundary.
+        if (tools.isEmpty() && !hasVisibleContent && message.transcriptMarker == null) return@forEachIndexed
+        val key = message.entryId ?: message.idempotencyKey ?: message.id
+        if (tools.isNotEmpty() && !hasVisibleContent && message.transcriptMarker == null) {
+          if (completedTools.isEmpty()) {
+            completedToolsKey = key
+            completedToolsTurnBoundary = pendingTurnBoundary
+            pendingTurnBoundary = false
+          }
+          completedTools.addAll(tools)
         } else {
-          classified?.let(::add)
-        }
-        if (tools.isNotEmpty()) {
-          add(ChatTimelineItem.CompletedTools(key, coalesceToolActivity(tools), pendingTurnBoundary))
-          pendingTurnBoundary = false
+          flushCompletedTools()
+          tools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
+            add(ChatTimelineItem.SkillLearnedNotice("$key:${notice.proposalId ?: notice.skillName}", notice.skillName, notice.proposalId))
+          }
+          val classified = classifyTranscriptMessage(message, index)
+          val reasoningRow = classified?.reasoningOnlyRow()
+          if (reasoningRow != null) {
+            add(reasoningRow)
+            pendingTurnBoundary = false
+          } else if (classified is ChatTimelineItem.Message) {
+            add(classified.copy(turnBoundary = pendingTurnBoundary || classified.turnBoundary))
+            pendingTurnBoundary = false
+          } else {
+            classified?.let(::add)
+          }
+          if (tools.isNotEmpty()) {
+            add(ChatTimelineItem.CompletedTools(key, coalesceToolActivity(tools), pendingTurnBoundary))
+            pendingTurnBoundary = false
+          }
         }
       }
+      flushCompletedTools()
     }
-    flushCompletedTools()
-  }
   return suppressMidChainTimestamps(reorderStrayThinkingRows(items))
 }
 
@@ -785,12 +979,19 @@ private fun suppressMidChainTimestamps(items: List<ChatTimelineItem>): List<Chat
   for (i in result.indices) {
     val current = result[i] as? ChatTimelineItem.Message ?: continue
     if (!current.showTimestamp) continue
-    if (!current.message.role.trim().equals("assistant", ignoreCase = true)) continue
+    if (!current.message.role
+        .trim()
+        .equals("assistant", ignoreCase = true)
+    ) {
+      continue
+    }
     var j = i + 1
     while (j < result.size && result[j] !is ChatTimelineItem.Message) j++
     val next = result.getOrNull(j) as? ChatTimelineItem.Message ?: break
     val continuesChain =
-      next.message.role.trim().equals("assistant", ignoreCase = true) &&
+      next.message.role
+        .trim()
+        .equals("assistant", ignoreCase = true) &&
         !next.turnBoundary &&
         !next.message.isForwardedBoundary()
     if (continuesChain) {

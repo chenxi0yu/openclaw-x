@@ -15,6 +15,7 @@ import ai.openclaw.app.chat.OUTBOX_OWNER_CHANGED_ERROR
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -784,6 +785,96 @@ class ChatTimelineTest {
 
     assertEquals(initial.items.map(::chatTimelineItemKey), updated.items.map(::chatTimelineItemKey))
     assertTrue(initial.latestContentVersion != updated.latestContentVersion)
+  }
+
+  @Test
+  fun foldsEachChainInPlaceInsteadOfMovingProcessRowsToTheTurnTop() {
+    fun prose(id: String) = ChatTimelineItem.Message(textMessage(id, "assistant", "text $id"))
+    fun tool(id: String) =
+      ChatTimelineItem.CompletedTools(
+        key = id,
+        tools = listOf(ChatToolActivity(id, "exec", "command: $id", "ok", false)),
+      )
+    fun thinking(id: String) = ChatTimelineItem.Thinking(text = "thought $id", key = id)
+    // Newest first, as the reverseLayout pipeline feeds the fold.
+    val items =
+      listOf(
+        prose("p3"),
+        tool("s3"),
+        thinking("t3"),
+        prose("p2"),
+        tool("s2"),
+        thinking("t2"),
+        prose("p1"),
+        tool("s1"),
+        thinking("t1"),
+        ChatTimelineItem.Message(textMessage("u1", "user", "go")),
+      )
+
+    val folded = foldFinishedChainSteps(items)
+
+    val groups = folded.filterIsInstance<ChatTimelineItem.CollapsedSteps>()
+    assertEquals(3, groups.size)
+    assertEquals(
+      listOf(
+        listOf("thinking:t3", "completed-tools:s3"),
+        listOf("thinking:t2", "completed-tools:s2"),
+        listOf("thinking:t1", "completed-tools:s1"),
+      ),
+      groups.map { group -> group.steps.map(::chatTimelineItemKey) },
+    )
+    assertEquals(
+      listOf(
+        "message:p3",
+        "steps:thinking:t3",
+        "message:p2",
+        "steps:thinking:t2",
+        "message:p1",
+        "steps:thinking:t1",
+        "message:u1",
+      ),
+      folded.map(::chatTimelineItemKey),
+    )
+  }
+
+  @Test
+  fun onlyTheSettledTurnsClosingReplyIsTurnFinal() {
+    fun prose(id: String) = ChatTimelineItem.Message(textMessage(id, "assistant", "text $id"))
+    val user = ChatTimelineItem.Message(textMessage("u1", "user", "go"))
+    fun tool(id: String) =
+      ChatTimelineItem.CompletedTools(
+        key = id,
+        tools = listOf(ChatToolActivity(id, "exec", "command: $id", "ok", false)),
+      )
+
+    // Prose closes a settled turn: it owns the action bar.
+    val settled = markTurnFinalReplies(listOf(prose("a1"), user), liveTurnActive = false)
+    assertTrue(settled.filterIsInstance<ChatTimelineItem.Message>().single { it.message.id == "a1" }.isTurnFinal)
+
+    // The newest turn is still running: mid-run narration is not the answer.
+    val live = markTurnFinalReplies(listOf(prose("a1"), user), liveTurnActive = true)
+    assertFalse(live.filterIsInstance<ChatTimelineItem.Message>().single { it.message.id == "a1" }.isTurnFinal)
+
+    // A settled turn that ended on a tool run has no closing reply.
+    val tailChain =
+      markTurnFinalReplies(
+        listOf(tool("s2"), prose("a1"), user),
+        liveTurnActive = false,
+      )
+    assertFalse(tailChain.filterIsInstance<ChatTimelineItem.Message>().single { it.message.id == "a1" }.isTurnFinal)
+
+    // An earlier settled turn still closes even while a newer turn runs.
+    val olderTurn =
+      markTurnFinalReplies(
+        listOf(
+          ChatTimelineItem.StreamingAssistant(text = "streaming"),
+          ChatTimelineItem.Message(textMessage("u2", "user", "next")),
+          prose("a1"),
+          user,
+        ),
+        liveTurnActive = true,
+      )
+    assertTrue(olderTurn.filterIsInstance<ChatTimelineItem.Message>().single { it.message.id == "a1" }.isTurnFinal)
   }
 
   private fun subagentActivity(

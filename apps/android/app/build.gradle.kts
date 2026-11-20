@@ -477,7 +477,15 @@ val generateMermaidAssets =
     val repositoryRoot = rootProject.projectDir.resolve("../..").canonicalFile
     workingDir(repositoryRoot)
     // Windows: pnpm is a corepack .cmd shim that Java's process launcher can't resolve.
-    val pnpmCommand = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "pnpm.cmd" else "pnpm"
+    val pnpmCommand =
+      if (org.gradle.internal.os.OperatingSystem
+          .current()
+          .isWindows
+      ) {
+        "pnpm.cmd"
+      } else {
+        "pnpm"
+      }
     commandLine(pnpmCommand, "--dir", "packages/mermaid-renderer", "build")
     inputs
       .files(

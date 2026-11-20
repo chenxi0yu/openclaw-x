@@ -20,20 +20,6 @@ import org.junit.Test
 
 class ChatScreenTest {
   @Test
-  fun transientGatewayConnectionStatusesUseTheInlineComposerState() {
-    assertTrue(isTransientGatewayConnectionStatus("Connecting…"))
-    assertTrue(isTransientGatewayConnectionStatus("Reconnecting…"))
-    assertFalse(isTransientGatewayConnectionStatus("Offline"))
-    assertFalse(isTransientGatewayConnectionStatus("Gateway connection timed out"))
-  }
-
-  @Test
-  fun offlineGracePeriodDoesNotDependOnChangingStatusText() {
-    assertTrue(shouldKeepGatewayOfflineNoticeInline(isNetworkFailure = true))
-    assertFalse(shouldKeepGatewayOfflineNoticeInline(isNetworkFailure = false))
-  }
-
-  @Test
   fun thinkingGaugeSemanticsExposeEffortAndFastModeState() {
     val options = listOf("off", "medium").map { ChatThinkingLevelOption(id = it, label = it) }
 
@@ -50,8 +36,8 @@ class ChatScreenTest {
   @Test
   fun assistantContentUsesTheFullRowWhileUserMessagesRemainBubbles() {
     assertEquals(1f, chatBubbleWidthFraction(isUser = false), 0.0001f)
-    assertEquals(0.78f, chatBubbleWidthFraction(isUser = true), 0.0001f)
-    assertEquals(24, CHAT_BUBBLE_CORNER_RADIUS_DP)
+    assertEquals(0.88f, chatBubbleWidthFraction(isUser = true), 0.0001f)
+    assertEquals(16, CHAT_BUBBLE_CORNER_RADIUS_DP)
   }
 
   @Test
@@ -156,7 +142,7 @@ class ChatScreenTest {
       resolveChatComposerPrimaryAction(talkActive = true, runActive = false, hasContent = true),
     )
     assertEquals(
-      ChatComposerPrimaryAction.Send,
+      ChatComposerPrimaryAction.Stop,
       resolveChatComposerPrimaryAction(talkActive = false, runActive = true, hasContent = true),
     )
     assertEquals(
@@ -237,6 +223,13 @@ class ChatScreenTest {
         gatewayOffline = false,
       ),
     )
+  }
+
+  @Test
+  fun greetingDisplayNameUsesGatewayProfileThenFriendFallback() {
+    assertEquals("Gateway Name", resolveGreetingDisplayName("  Gateway Name  "))
+    assertEquals("朋友", resolveGreetingDisplayName(" "))
+    assertEquals("朋友", resolveGreetingDisplayName(null))
   }
 
   @Test

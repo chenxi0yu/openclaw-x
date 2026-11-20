@@ -292,7 +292,10 @@ internal interface ChatCacheDao {
   suspend fun evictGatewayOrphanedTranscripts(gatewayId: String)
 
   @Query("SELECT * FROM cached_images WHERE gatewayId = :gatewayId AND source = :source")
-  suspend fun image(gatewayId: String, source: String): CachedImageEntity?
+  suspend fun image(
+    gatewayId: String,
+    source: String,
+  ): CachedImageEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertImage(row: CachedImageEntity)
@@ -474,12 +477,14 @@ class RoomChatTranscriptCache internal constructor(
                   CachedMessageContent(type = part.type, toolActivity = part.toolActivity)
                 }
 
-                (isImage &&
-                  (
-                    !part.artifactId.isNullOrBlank() ||
-                      !part.url.isNullOrBlank() ||
-                      !part.base64.isNullOrBlank()
-                  )) ||
+                (
+                  isImage &&
+                    (
+                      !part.artifactId.isNullOrBlank() ||
+                        !part.url.isNullOrBlank() ||
+                        !part.base64.isNullOrBlank()
+                    )
+                ) ||
                   part.type == "audio" || part.type == "video" || part.type == "file" -> {
                   CachedMessageContent(
                     type = part.type,
@@ -579,7 +584,10 @@ class RoomChatTranscriptCache internal constructor(
     }
   }
 
-  override suspend fun loadImage(gatewayId: String, source: String): CachedImage? {
+  override suspend fun loadImage(
+    gatewayId: String,
+    source: String,
+  ): CachedImage? {
     val gateway = scopedGatewayId(gatewayId) ?: return null
     val key = source.trim().takeIf { it.isNotEmpty() } ?: return null
     val row = database.dao().image(gateway, key) ?: return null
@@ -587,7 +595,11 @@ class RoomChatTranscriptCache internal constructor(
     return CachedImage(row.bytes, row.mimeType)
   }
 
-  override suspend fun saveImage(gatewayId: String, source: String, image: CachedImage) {
+  override suspend fun saveImage(
+    gatewayId: String,
+    source: String,
+    image: CachedImage,
+  ) {
     val gateway = scopedGatewayId(gatewayId) ?: return
     val key = source.trim().takeIf { it.isNotEmpty() } ?: return
     if (image.bytes.isEmpty() || image.bytes.size > MAX_CACHED_IMAGE_BYTES) return

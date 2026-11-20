@@ -1276,7 +1276,9 @@ class ChatFullMessageOwnershipLayoutTest {
       composeRule.waitUntil(FULL_MESSAGE_READY_TIMEOUT_MS) {
         model.chatComposerState.quoteDrafts.isNotEmpty()
       }
-      val quote = model.chatComposerState.quoteDrafts.values.single()
+      val quote =
+        model.chatComposerState.quoteDrafts.values
+          .single()
       assertEquals(text, quote.body)
     }
 
@@ -1285,7 +1287,12 @@ class ChatFullMessageOwnershipLayoutTest {
     awaitExpanded(full)
     assertMediaOrder()
     assertActions(full)
-    composeRule.runOnIdle { model.chatComposerState.clearQuote(model.chatComposerState.quoteDrafts.keys.single()) }
+    composeRule.runOnIdle {
+      model.chatComposerState.clearQuote(
+        model.chatComposerState.quoteDrafts.keys
+          .single(),
+      )
+    }
     awaitExpanded(full)
     composeRule.onNodeWithText("Show less").performScrollTo().performClick()
     assertInlineCollapsed()

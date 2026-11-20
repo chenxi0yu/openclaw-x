@@ -10,7 +10,6 @@ enum class ComposerBarStyle(
   ;
 
   companion object {
-    fun fromRawValue(value: String?): ComposerBarStyle =
-      entries.firstOrNull { it.rawValue == value?.trim()?.lowercase() } ?: Classic
+    fun fromRawValue(value: String?): ComposerBarStyle = entries.firstOrNull { it.rawValue == value?.trim()?.lowercase() } ?: Classic
   }
 }

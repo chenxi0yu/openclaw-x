@@ -87,11 +87,11 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import java.time.Instant
 import top.yukonga.miuix.kmp.icon.extended.Copy as MiuixCopy
 import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDelete
 import top.yukonga.miuix.kmp.icon.extended.Refresh as MiuixRefresh
 import top.yukonga.miuix.kmp.icon.extended.Share as MiuixShare
-import java.time.Instant
 
 private val ShareTileBlue = Color(0xFF2C84FA)
 
@@ -100,9 +100,14 @@ private sealed interface ShareListState {
 
   data object Disconnected : ShareListState
 
-  data class Ready(val shares: List<ShareUi>) : ShareListState
+  data class Ready(
+    val shares: List<ShareUi>,
+  ) : ShareListState
 
-  data class Failed(val text: String, val pluginMissing: Boolean = false) : ShareListState
+  data class Failed(
+    val text: String,
+    val pluginMissing: Boolean = false,
+  ) : ShareListState
 }
 
 private data class ShareUi(
@@ -146,15 +151,18 @@ internal fun ShareSettingsScreen(
       when (val outcome = viewModel.deleteChatShare(share.id)) {
         SessionShareDeleteOutcome.Success,
         SessionShareDeleteOutcome.NotFound,
-        -> removeShare(share.id)
+        -> {
+          removeShare(share.id)
+        }
 
-        is SessionShareDeleteOutcome.Failure ->
+        is SessionShareDeleteOutcome.Failure -> {
           Toast
             .makeText(
               context,
               sessionShareFailureText(outcome.failure, nativeString("删除分享失败，请稍后重试")),
               Toast.LENGTH_LONG,
             ).show()
+        }
       }
       deletingId = null
     }
@@ -223,7 +231,10 @@ internal fun ShareSettingsScreen(
         if (listState.firstVisibleItemIndex > 0) {
           1f
         } else {
-          val headerSize = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size ?: 1
+          val headerSize =
+            listState.layoutInfo.visibleItemsInfo
+              .firstOrNull { it.index == 0 }
+              ?.size ?: 1
           (listState.firstVisibleItemScrollOffset / (headerSize * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
         }
       }

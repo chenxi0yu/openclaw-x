@@ -25,8 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -94,6 +94,7 @@ private fun MiuixTone.contentColor(): Color =
   when (this) {
     // Neutral chips keep the app's text color; tinted chips are saturated enough for white glyphs.
     MiuixTone.Neutral -> ClawTheme.colors.text
+
     else -> Color.White
   }
 
@@ -201,8 +202,7 @@ internal fun MiuixCheckCircle(
           enabled = enabled,
           role = Role.Checkbox,
           onValueChange = onCheckedChange,
-        )
-        .semantics { contentDescription?.let { this.contentDescription = it } },
+        ).semantics { contentDescription?.let { this.contentDescription = it } },
     contentAlignment = Alignment.Center,
   ) {
     Box(
@@ -259,7 +259,12 @@ internal fun MiuixSwitchRow(
     tone = tone,
     reserveIconSpace = reserveIconSpace,
     enabled = enabled,
-    onClick = if (enabled) { { onCheckedChange(!checked) } } else null,
+    onClick =
+      if (enabled) {
+        { onCheckedChange(!checked) }
+      } else {
+        null
+      },
     trailing = {
       Switch(
         checked = checked,
@@ -438,13 +443,13 @@ private fun MiuixRowContent(
           } else {
             Modifier
           },
-        )
-        .padding(horizontal = MiuixRowHorizontalPadding, vertical = MiuixRowVerticalPadding),
+        ).padding(horizontal = MiuixRowHorizontalPadding, vertical = MiuixRowVerticalPadding),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(MiuixChipToTextSpacing),
   ) {
     when {
       icon != null -> MiuixIconChip(icon = icon, tone = tone)
+
       // Icon-less rows keep the chip slot only when the group mixes iconised
       // rows and the dividers must align down the page; HyperOS-style info
       // cards turn the slot off to align with plain label/value rows.

@@ -11,7 +11,6 @@ enum class AppearanceStartupPage(
   ;
 
   companion object {
-    fun fromRawValue(value: String?): AppearanceStartupPage =
-      entries.firstOrNull { it.rawValue == value?.trim()?.lowercase() } ?: Home
+    fun fromRawValue(value: String?): AppearanceStartupPage = entries.firstOrNull { it.rawValue == value?.trim()?.lowercase() } ?: Home
   }
 }

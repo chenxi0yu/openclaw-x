@@ -73,10 +73,10 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import kotlinx.coroutines.isActive
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlinx.coroutines.isActive
 
 /** A long-press point resolved to window coordinates while the bubble was still attached. */
 internal data class ChatTextPress(
@@ -213,8 +213,16 @@ internal class ChatTextSelectionController {
     val raw = entry.coordinates.windowToLocal(windowPoint)
     val local =
       Offset(
-        raw.x.coerceIn(0f, entry.layout.size.width.toFloat()),
-        raw.y.coerceIn(0f, entry.layout.size.height.toFloat()),
+        raw.x.coerceIn(
+          0f,
+          entry.layout.size.width
+            .toFloat(),
+        ),
+        raw.y.coerceIn(
+          0f,
+          entry.layout.size.height
+            .toFloat(),
+        ),
       )
     val offset = entry.layout.getOffsetForPosition(local)
     val range = chatQuoteSentenceRange(entry.text, offset)
@@ -260,7 +268,6 @@ internal class ChatTextSelectionController {
 internal val LocalChatTextSelectionController = compositionLocalOf<ChatTextSelectionController?> { null }
 
 internal val LocalChatTextHitRegistry = compositionLocalOf<ChatTextHitRegistry?> { null }
-
 
 internal class ChatTextHitEntry(
   val target: ChatTextHitTarget,
@@ -331,8 +338,7 @@ internal class ChatTextHitRegistry {
       .filter { it.contains(windowPoint) }
       .minByOrNull { it.width * it.height }
 
-  fun nearest(windowPoint: Offset): ChatTextHitEntry? =
-    entries().minByOrNull { it.distanceTo(windowPoint) }
+  fun nearest(windowPoint: Offset): ChatTextHitEntry? = entries().minByOrNull { it.distanceTo(windowPoint) }
 
   fun selectionSpanFor(target: ChatTextHitTarget): IntRange? {
     val selection = selection ?: return null
@@ -548,10 +554,13 @@ internal fun ChatTextSelectionOverlay(
       val direction =
         when {
           local == null || height <= 0f -> 0
+
           // The transcript is a reverseLayout list (newest at the bottom), so reaching toward
           // later text is a negative raw delta: positive would drag older rows in.
           local.y > height - edgeBand -> -1
+
           local.y < topEdgeBand -> 1
+
           else -> 0
         }
       if (direction != 0 && point != null) {
@@ -652,8 +661,7 @@ private fun ChatSelectionHandleDot(
           // The teardrop's tip sits on the selection point and its bulb hangs below, the same
           // shape the platform selection handles use; the box below is the touch target.
           IntOffset((point.x - 18.dp.toPx()).roundToInt(), point.y.roundToInt())
-        }
-        .size(36.dp)
+        }.size(36.dp)
         .onGloballyPositioned { coordinates = it }
         .pointerInput(controller, kind) {
           detectDragGestures(
@@ -806,8 +814,7 @@ internal fun SelectionGlass(
               (if (dark) colors.surfaceRaised else Color.White).copy(alpha = tint),
             )
           },
-        )
-        .clawGlassEdge(cornerRadius = 18.dp, dark = dark)
+        ).clawGlassEdge(cornerRadius = 18.dp, dark = dark)
         .clip(shape)
         .padding(horizontal = 4.dp, vertical = 3.dp)
         // After the items: the drag observer never consumes, so taps still land.

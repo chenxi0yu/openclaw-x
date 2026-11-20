@@ -29,8 +29,8 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
@@ -39,13 +39,13 @@ import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.RuntimeShader
 import com.kyant.backdrop.asComposeShader
 import com.kyant.backdrop.isRuntimeShaderSupported
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tanh
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 
 /**
  * Press-and-drag state for one glass surface: how hard it is being held, and how
@@ -228,12 +228,12 @@ internal fun GraphicsLayerScope.applyClawPressDrag(
   val angle = atan2(offset.y, offset.x)
   scaleX =
     pressScale +
-      travel / height * abs(cos(angle) * offset.x / size.maxDimension) *
-      (width / height).coerceAtMost(1f)
+    travel / height * abs(cos(angle) * offset.x / size.maxDimension) *
+    (width / height).coerceAtMost(1f)
   scaleY =
     pressScale +
-      travel / height * abs(sin(angle) * offset.y / size.maxDimension) *
-      (height / width).coerceAtMost(1f)
+    travel / height * abs(sin(angle) * offset.y / size.maxDimension) *
+    (height / width).coerceAtMost(1f)
 }
 
 /**

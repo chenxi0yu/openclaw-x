@@ -595,7 +595,14 @@ class ChatControllerMessageIdentityTest {
     val merged = mergeOptimisticMessages(incoming = listOf(incoming), optimistic = listOf(optimistic))
 
     assertEquals("gateway-user", merged.single().id)
-    assertEquals("abc", merged.single().content.single { it.type == "image" }.base64)
+    assertEquals(
+      "abc",
+      merged
+        .single()
+        .content
+        .single { it.type == "image" }
+        .base64,
+    )
   }
 
   @Test

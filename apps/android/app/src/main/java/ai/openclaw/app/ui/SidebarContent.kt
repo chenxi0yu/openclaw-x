@@ -83,28 +83,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.AddFolder as MiuixAddFolder
-import top.yukonga.miuix.kmp.icon.extended.Sort as MiuixSort
-import top.yukonga.miuix.kmp.icon.extended.Add as MiuixAdd
-import top.yukonga.miuix.kmp.icon.extended.All as MiuixAll
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
-import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDelete
-import top.yukonga.miuix.kmp.icon.extended.Edit as MiuixEdit
-import top.yukonga.miuix.kmp.icon.extended.Email as MiuixEmail
-import top.yukonga.miuix.kmp.icon.extended.Folder as MiuixFolder
-import top.yukonga.miuix.kmp.icon.extended.Home as MiuixHome
-import top.yukonga.miuix.kmp.icon.extended.Messages as MiuixMessages
-import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
-import top.yukonga.miuix.kmp.icon.extended.Pin as MiuixPin
-import top.yukonga.miuix.kmp.icon.extended.Refresh as MiuixRefresh
-import top.yukonga.miuix.kmp.icon.extended.Rename as MiuixRename
-import top.yukonga.miuix.kmp.icon.extended.Report as MiuixReport
-import top.yukonga.miuix.kmp.icon.extended.Search as MiuixSearch
-import top.yukonga.miuix.kmp.icon.extended.Settings as MiuixSettings
-import top.yukonga.miuix.kmp.icon.extended.Tasks as MiuixTasks
-import top.yukonga.miuix.kmp.icon.extended.Unpin as MiuixUnpin
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -125,7 +103,29 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import java.util.Collections
+import top.yukonga.miuix.kmp.icon.extended.Add as MiuixAdd
+import top.yukonga.miuix.kmp.icon.extended.AddFolder as MiuixAddFolder
+import top.yukonga.miuix.kmp.icon.extended.All as MiuixAll
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
+import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDelete
+import top.yukonga.miuix.kmp.icon.extended.Edit as MiuixEdit
+import top.yukonga.miuix.kmp.icon.extended.Email as MiuixEmail
+import top.yukonga.miuix.kmp.icon.extended.Folder as MiuixFolder
+import top.yukonga.miuix.kmp.icon.extended.Home as MiuixHome
+import top.yukonga.miuix.kmp.icon.extended.Messages as MiuixMessages
+import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
+import top.yukonga.miuix.kmp.icon.extended.Pin as MiuixPin
+import top.yukonga.miuix.kmp.icon.extended.Refresh as MiuixRefresh
+import top.yukonga.miuix.kmp.icon.extended.Rename as MiuixRename
+import top.yukonga.miuix.kmp.icon.extended.Report as MiuixReport
+import top.yukonga.miuix.kmp.icon.extended.Search as MiuixSearch
+import top.yukonga.miuix.kmp.icon.extended.Settings as MiuixSettings
+import top.yukonga.miuix.kmp.icon.extended.Sort as MiuixSort
+import top.yukonga.miuix.kmp.icon.extended.Tasks as MiuixTasks
+import top.yukonga.miuix.kmp.icon.extended.Unpin as MiuixUnpin
 
 private const val SIDEBAR_CATALOG_REFRESH_MS = 30_000L
 
@@ -870,8 +870,6 @@ internal fun OpenClawSidebar(
 
               // Nothing discovered on this gateway: drop the block entirely rather
               // than parking an empty "No sessions" row above the recent threads.
-              catalogSections.isEmpty() -> Unit
-
               else -> {
                 catalogSections.forEach { section ->
                   val catalog = section.catalog
@@ -1480,8 +1478,6 @@ private fun SidebarSessionCatalog(
 
     // A provider with no hosts has nothing to list; the collapsible header is
     // enough, so no empty placeholder row.
-    hosts.isEmpty() -> Unit
-
     else -> {
       catalog.errorText?.let { error ->
         SidebarCatalogStatus(error, palette)

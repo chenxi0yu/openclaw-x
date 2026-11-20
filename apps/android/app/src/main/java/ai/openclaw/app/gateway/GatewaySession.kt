@@ -1202,7 +1202,9 @@ class GatewaySession(
           "$scheme://${formatGatewayAuthority(target.endpoint.host, target.endpoint.port)}" +
             "${target.endpoint.contextPath}/__openclaw__/assistant-media"
         val metadataUrl =
-          base.toHttpUrlOrNull()?.newBuilder()
+          base
+            .toHttpUrlOrNull()
+            ?.newBuilder()
             ?.addQueryParameter("meta", "1")
             ?.addQueryParameter("source", source)
             ?.addQueryParameter("sessionKey", sessionKey)
@@ -1210,6 +1212,7 @@ class GatewaySession(
             ?.build()
             ?: return@withContext null
         val headers = mediaTransportHeaders()
+
         fun execute(url: String): Response {
           val builder = Request.Builder().url(url).header("Accept", "application/json, image/*")
           headers.forEach { (name, value) -> builder.header(name, value) }
@@ -1222,7 +1225,9 @@ class GatewaySession(
           }
         val ticket = ticketResult ?: return@withContext null
         val mediaUrl =
-          base.toHttpUrlOrNull()?.newBuilder()
+          base
+            .toHttpUrlOrNull()
+            ?.newBuilder()
             ?.addQueryParameter("source", source)
             ?.addQueryParameter("mediaTicket", ticket)
             ?.addQueryParameter("sessionKey", sessionKey)

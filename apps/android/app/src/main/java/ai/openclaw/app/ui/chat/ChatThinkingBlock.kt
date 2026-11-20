@@ -49,7 +49,12 @@ internal fun chatThinkingPreview(
   text: String,
   maxLines: Int = CHAT_THINKING_PREVIEW_LINES,
 ): String {
-  val lines = text.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList()
+  val lines =
+    text
+      .lineSequence()
+      .map { it.trimEnd() }
+      .filter { it.isNotBlank() }
+      .toList()
   if (lines.size <= maxLines) return text.trim()
   return lines.takeLast(maxLines).joinToString("\n")
 }

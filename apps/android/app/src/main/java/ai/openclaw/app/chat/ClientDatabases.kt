@@ -629,10 +629,16 @@ private class DeferredChatTranscriptCache(
 
   override suspend fun clearGateway(gatewayId: String) = ready().transcriptCache.clearGateway(gatewayId)
 
-  override suspend fun loadImage(gatewayId: String, source: String) = ready().transcriptCache.loadImage(gatewayId, source)
+  override suspend fun loadImage(
+    gatewayId: String,
+    source: String,
+  ) = ready().transcriptCache.loadImage(gatewayId, source)
 
-  override suspend fun saveImage(gatewayId: String, source: String, image: CachedImage) =
-    ready().transcriptCache.saveImage(gatewayId, source, image)
+  override suspend fun saveImage(
+    gatewayId: String,
+    source: String,
+    image: CachedImage,
+  ) = ready().transcriptCache.saveImage(gatewayId, source, image)
 
   override suspend fun clearImages() = ready().transcriptCache.clearImages()
 }

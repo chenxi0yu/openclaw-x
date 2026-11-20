@@ -181,8 +181,7 @@ private fun parsedGlyph(kind: CompletedToolKind): List<Path> =
  */
 private val parsedPathCache = ConcurrentHashMap<String, Path>()
 
-private fun parsedPathData(data: List<String>): List<Path> =
-  data.map { d -> parsedPathCache.getOrPut(d) { PathParser().parsePathString(d).toPath() } }
+private fun parsedPathData(data: List<String>): List<Path> = data.map { d -> parsedPathCache.getOrPut(d) { PathParser().parsePathString(d).toPath() } }
 
 /**
  * Stroke width on the 24-unit grid. Lucide's stock 2f thins out badly once the

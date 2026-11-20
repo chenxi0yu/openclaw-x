@@ -129,8 +129,7 @@ internal sealed interface InlineLatexSegment {
   ) : InlineLatexSegment
 }
 
-internal fun containsInlineMath(text: String): Boolean =
-  text.contains('$') || text.contains("\\[") || text.contains("\\(")
+internal fun containsInlineMath(text: String): Boolean = text.contains('$') || text.contains("\\[") || text.contains("\\(")
 
 private data class InlineMathSpan(
   val start: Int,
@@ -303,12 +302,18 @@ private fun matchingParen(
   var index = open
   while (index < text.length) {
     when (text[index]) {
-      '(' -> depth += 1
+      '(' -> {
+        depth += 1
+      }
+
       ')' -> {
         depth -= 1
         if (depth == 0) return index
       }
-      '\n' -> return null
+
+      '\n' -> {
+        return null
+      }
     }
     index += 1
   }
@@ -325,25 +330,29 @@ private fun countTexMarkers(s: String): Int {
         markers += 1
         index += 2
       }
+
       '^', '_' -> {
         markers += 1
         index += 1
       }
-      else -> index += 1
+
+      else -> {
+        index += 1
+      }
     }
   }
   return markers
 }
 
 /** True when the run has a TeX command or a super/subscript — not just parens. */
-private fun hasTexOperator(s: String): Boolean =
-  s.contains('^') || s.contains('_') || Regex("\\\\[a-zA-Z]{2,}").containsMatchIn(s)
+private fun hasTexOperator(s: String): Boolean = s.contains('^') || s.contains('_') || Regex("\\\\[a-zA-Z]{2,}").containsMatchIn(s)
 
 private fun findCommandClose(
   text: String,
   from: Int,
   closeToken: String,
-): Int? {  var index = from
+): Int? {
+  var index = from
   while (index < text.length) {
     val char = text[index]
     if (char == '\n') return null
@@ -452,6 +461,7 @@ internal fun AnnotatedString.withScriptGlyphFallback(family: FontFamily?): Annot
   if (family == null || isEmpty()) return this
   var runStart = -1
   var builder: AnnotatedString.Builder? = null
+
   fun closeRun(end: Int) {
     if (runStart < 0) return
     val target = builder ?: AnnotatedString.Builder(this).also { builder = it }

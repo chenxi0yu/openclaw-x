@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -39,12 +38,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.window.layout.DisplayFeature
 import androidx.window.layout.FoldingFeature
+import com.kyant.backdrop.backdrops.layerBackdrop
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 
-internal data class BookPaneBounds(val start: IntRect, val end: IntRect)
+internal data class BookPaneBounds(
+  val start: IntRect,
+  val end: IntRect,
+)
 
 private val SidebarDrawerMaxWidth = 360.dp
 
@@ -107,7 +110,10 @@ internal fun SidebarNavigationShell(
         val db = bookPanes.end
         val dp = measurables[0].measure(Constraints.fixed(db.width, db.height))
         val sp = measurables[1].measure(Constraints.fixed(bookPanes.start.width, bookPanes.start.height))
-        layout(constraints.maxWidth, constraints.maxHeight) { dp.place(db.left, db.top); sp.place(bookPanes.start.left, bookPanes.start.top) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+          dp.place(db.left, db.top)
+          sp.place(bookPanes.start.left, bookPanes.start.top)
+        }
       }
     }
   } else {
@@ -145,14 +151,14 @@ internal fun SidebarNavigationShell(
       val offset = drawerState.currentOffset // negative px when closed, 0 when open
       Box(modifier = Modifier.fillMaxSize()) {
         Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-              // offset goes from -drawerWidthPx (closed) to 0 (open)
-              // We want content translationX: 0 (closed) → drawerWidthPx (open)
-              translationX = drawerWidthPx + offset
-            }
-            .clipToBounds(),
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                // offset goes from -drawerWidthPx (closed) to 0 (open)
+                // We want content translationX: 0 (closed) → drawerWidthPx (open)
+                translationX = drawerWidthPx + offset
+              }.clipToBounds(),
         ) {
           Box(Modifier.fillMaxSize()) { content() }
         }
@@ -166,13 +172,13 @@ internal fun SidebarNavigationShell(
               .graphicsLayer {
                 val fraction = ((drawerState.currentOffset + drawerWidthPx) / drawerWidthPx).coerceIn(0f, 1f)
                 alpha = 0.35f * fraction
-              }
-              .background(Color.Black),
+              }.background(Color.Black),
         )
       }
     }
   }
 }
+
 /**
  * The sidebar's glass surface together with its own morph menu host.
  *

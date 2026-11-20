@@ -176,6 +176,7 @@ private fun isDiagramZeroWidth(codePoint: Int): Boolean =
       Character.ENCLOSING_MARK.toInt(),
       Character.COMBINING_SPACING_MARK.toInt(),
       -> true
+
       else -> false
     }
 

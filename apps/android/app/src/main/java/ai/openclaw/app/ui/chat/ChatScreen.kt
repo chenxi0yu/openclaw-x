@@ -6,6 +6,7 @@ import ai.openclaw.app.ComposerBarStyle
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
+import ai.openclaw.app.GatewayProfileState
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.PendingAssistantAutoSend
 import ai.openclaw.app.R
@@ -56,52 +57,47 @@ import ai.openclaw.app.i18n.joinedNativeText
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeTextResource
-import ai.openclaw.app.sessionShareFailureText
 import ai.openclaw.app.i18n.verbatimText
 import ai.openclaw.app.operatorScopesAllowAdmin
 import ai.openclaw.app.operatorScopesAllowWrite
 import ai.openclaw.app.resolveAgentIdFromMainSessionKey
+import ai.openclaw.app.sessionShareFailureText
 import ai.openclaw.app.ui.TabletopPaneBounds
-import ai.openclaw.app.ui.copyGatewayDiagnosticsReport
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawCapsuleIconButton
 import ai.openclaw.app.ui.design.ClawCircularButtonDefaults
 import ai.openclaw.app.ui.design.ClawCircularIconButton
 import ai.openclaw.app.ui.design.ClawGlassMenu
 import ai.openclaw.app.ui.design.ClawGlassMenuItem
-import ai.openclaw.app.ui.design.ClawMorphMenuDefaults
-import ai.openclaw.app.ui.design.ClawMorphMenuOverlay
-import ai.openclaw.app.ui.design.ClawMorphMenuState
-import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
-import ai.openclaw.app.ui.design.rememberClawMorphMenuState
 import ai.openclaw.app.ui.design.ClawGlassSurface
 import ai.openclaw.app.ui.design.ClawJumpToLatestButton
 import ai.openclaw.app.ui.design.ClawListItem
-import ai.openclaw.app.ui.design.LucideCameraIcon
-import ai.openclaw.app.ui.design.LucideImageIcon
-import ai.openclaw.app.ui.design.LucidePaperclipIcon
-import ai.openclaw.app.ui.design.LucideVideoIcon
 import ai.openclaw.app.ui.design.ClawLoadingState
+import ai.openclaw.app.ui.design.ClawMorphMenuDefaults
+import ai.openclaw.app.ui.design.ClawMorphMenuOverlay
+import ai.openclaw.app.ui.design.ClawMorphMenuState
+import ai.openclaw.app.ui.design.ClawMorphTrigger
 import ai.openclaw.app.ui.design.ClawPanel
-import ai.openclaw.app.ui.design.ClawPrimaryButton
-import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawStatusPill
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTurnTopPill
 import ai.openclaw.app.ui.design.LocalClawHazeState
+import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
+import ai.openclaw.app.ui.design.LucideCameraIcon
+import ai.openclaw.app.ui.design.LucideImageIcon
+import ai.openclaw.app.ui.design.LucidePaperclipIcon
+import ai.openclaw.app.ui.design.LucideVideoIcon
 import ai.openclaw.app.ui.design.ProviderBrandIcon
 import ai.openclaw.app.ui.design.agentAvatarSource
-import ai.openclaw.app.ui.design.rememberClawHaptics
-import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.clawBackdropTopBar
-import ai.openclaw.app.ui.design.ClawMorphTrigger
 import ai.openclaw.app.ui.design.clawMorphTrigger
-import ai.openclaw.app.ui.design.rememberClawMorphTrigger
 import ai.openclaw.app.ui.design.rememberClawBackdrop
+import ai.openclaw.app.ui.design.rememberClawHaptics
+import ai.openclaw.app.ui.design.rememberClawMorphMenuState
+import ai.openclaw.app.ui.design.rememberClawMorphTrigger
+import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.foldAwareSheet
-import ai.openclaw.app.ui.gatewayDiagnosticsEndpoint
-import ai.openclaw.app.ui.gatewayStatusForDisplay
 import ai.openclaw.app.ui.localizedUppercase
 import ai.openclaw.app.ui.relativeSessionTime
 import ai.openclaw.app.ui.rememberSystemAnimationsEnabled
@@ -118,15 +114,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
@@ -135,6 +132,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -150,15 +149,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -172,6 +171,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -183,8 +183,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GppMaybe
@@ -202,8 +200,8 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -240,38 +238,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
@@ -297,16 +292,23 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.window.layout.DisplayFeature
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -359,12 +361,17 @@ internal fun resolveChatComposerPrimaryAction(
 ): ChatComposerPrimaryAction =
   when {
     runActive -> ChatComposerPrimaryAction.Stop
+
     sendInFlight -> ChatComposerPrimaryAction.Preparing
+
     hasContent && !talkActive -> ChatComposerPrimaryAction.Send
+
     talkActive -> ChatComposerPrimaryAction.None
+
     // With live talk hidden the primary slot is the send arrow, disabled while
     // the composer is empty, instead of leaving an empty hole.
     liveTalkVisible -> ChatComposerPrimaryAction.StartTalk
+
     else -> ChatComposerPrimaryAction.Send
   }
 
@@ -445,6 +452,17 @@ internal fun ChatScreen(
   val gatewayDefaultAgentId by viewModel.gatewayDefaultAgentId.collectAsState()
   val gatewayComposerDefaultAgentOwner by viewModel.gatewayComposerDefaultAgentOwner.collectAsState()
   val gatewayAgents by viewModel.gatewayAgents.collectAsState()
+  val gatewayProfileState by viewModel.gatewayProfile.collectAsState()
+  val profileDisplayName =
+    (gatewayProfileState as? GatewayProfileState.Ready)
+      ?.profile
+      ?.displayName
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+  val greetingDisplayName = resolveGreetingDisplayName(profileDisplayName)
+  LaunchedEffect(activeGatewayStableId) {
+    viewModel.ensureGatewayProfileLoaded()
+  }
   val thinkingLevel by viewModel.chatThinkingLevel.collectAsState()
   val thinkingLevelSelection by viewModel.chatThinkingLevelSelection.collectAsState()
   // Stream snapshots stay unthrottled: the gateway already paces deltas at
@@ -489,6 +507,7 @@ internal fun ChatScreen(
   val liveTalkVisible by viewModel.chatLiveTalkVisible.collectAsState()
   val voiceInputVisible by viewModel.chatVoiceInputVisible.collectAsState()
   val composerBarStyle by viewModel.composerBarStyle.collectAsState()
+  val processPreviewLines by viewModel.appearanceProcessPreviewLines.collectAsState()
   // The floating bar rides the system gesture bar instead of a fixed band of
   // canvas. Hiding the gesture hint drops the navigation-bar inset to zero,
   // which left the composer flush with the screen edge. A constant gesture-height
@@ -527,27 +546,8 @@ internal fun ChatScreen(
       providerSupported = fastModeProviderSupported,
       hasConfiguredFastModeOverride = activeSession?.fastMode != null,
     )
-  val gatewayAddress = gatewayDiagnosticsEndpoint(remoteAddress = remoteAddress, manualHost = manualHost, manualPort = manualPort, manualTls = manualTls)
-  val gatewayProblemMessage = gatewayConnectionDisplay.problem?.message?.takeIf { it.isNotBlank() }
-  val offlineStatus = gatewayStatusForDisplay(gatewayProblemMessage ?: gatewayConnectionDisplay.statusText)
   val gatewayOffline = !gatewayConnectionDisplay.isConnected
-  val gatewayRequiresImmediateOfflineNotice =
-    gatewayConnectionDisplay.problem?.let { !shouldKeepGatewayOfflineNoticeInline(it.isNetworkFailure) } == true
-  var showOfflineNotice by remember(activeGatewayStableId) { mutableStateOf(false) }
-  LaunchedEffect(activeGatewayStableId, gatewayOffline, gatewayRequiresImmediateOfflineNotice) {
-    if (!gatewayOffline) {
-      showOfflineNotice = false
-    } else if (gatewayRequiresImmediateOfflineNotice) {
-      showOfflineNotice = true
-    } else {
-      showOfflineNotice = false
-      delay(CHAT_OFFLINE_NOTICE_DELAY_MS)
-      if (gatewayOffline) {
-        showOfflineNotice = true
-      }
-    }
-  }
-  val gatewayConnecting = gatewayOffline && !showOfflineNotice && !gatewayRequiresImmediateOfflineNotice
+  val gatewayConnecting = gatewayOffline
   val effectiveGatewayDefaultAgentId =
     resolveGatewayDefaultAgentId(activeGatewayStableId, gatewayDefaultAgentId, gatewayComposerDefaultAgentOwner)
   val sessionAgentId = resolveAgentIdFromMainSessionKey(sessionKey) ?: sessionOwnerAgentId ?: effectiveGatewayDefaultAgentId ?: "main"
@@ -732,6 +732,7 @@ internal fun ChatScreen(
     }
     currentSelectionModeCallback(shareSelectionActive)
   }
+
   fun clearShareSelection() {
     shareSelection = null
     shareSelectionCandidates = emptySet()
@@ -1049,7 +1050,11 @@ internal fun ChatScreen(
     }
   }
 
-  val newChatEnabled =
+  // A plain New chat is a local draft: nothing is created on the gateway until
+  // the first send, so the header action never depends on the connection. Only
+  // the worktree variant still creates a session on the gateway and keeps a
+  // readiness gate.
+  val newChatInWorktreeEnabled =
     !sessionCreating && !modelSelectionLocked &&
       canStartNewChat(
         pendingRunCount = pendingRunCount,
@@ -1058,7 +1063,7 @@ internal fun ChatScreen(
       )
 
   val startNewChat: (Boolean) -> Unit = { worktree ->
-    if (newChatEnabled) {
+    if (!worktree || newChatInWorktreeEnabled) {
       viewModel.startNewChat(worktree = worktree)
       viewModel.refreshChatSessions(limit = 100)
       viewModel.refreshChatCommands()
@@ -1113,7 +1118,10 @@ internal fun ChatScreen(
     ClawGlassMenuItem(
       label = nativeString("Refresh chat"),
       icon = MiuixIcons.Medium.MiuixRefresh,
-      onClick = { viewModel.refreshChat(); viewModel.refreshChatSessions(limit = 100) },
+      onClick = {
+        viewModel.refreshChat()
+        viewModel.refreshChatSessions(limit = 100)
+      },
     )
     if (sessionBranches.size > 1) {
       ClawGlassMenuItem(
@@ -1145,7 +1153,7 @@ internal fun ChatScreen(
     if (workspaceGit) {
       ClawGlassMenuItem(
         label = newChatInWorktreeMenuLabel,
-        enabled = newChatEnabled,
+        enabled = newChatInWorktreeEnabled,
         onClick = {
           detailsExpanded = false
           startNewChat(true)
@@ -1171,7 +1179,6 @@ internal fun ChatScreen(
       healthOk = healthOk,
       pendingRunCount = pendingRunCount,
       sessionCreating = sessionCreating,
-      newChatEnabled = newChatEnabled,
       actionsMenuExpanded = actionsMenu.expanded,
       onActionsMenuExpandedChange = { expanded ->
         if (expanded) actionsTrigger.open(content = actionsMenuContent) else actionsMenu.dismiss()
@@ -1202,6 +1209,7 @@ internal fun ChatScreen(
   ChatMessageList(
     morphHost = actionsMenu,
     sessionKey = sessionKey,
+    displayName = greetingDisplayName,
     fullMessageOwner = composerOwner,
     selectionGeneration = selectionGeneration,
     gatewayCatalogRevision = gatewayCatalogRevision,
@@ -1210,6 +1218,7 @@ internal fun ChatScreen(
     messages = messages,
     transcriptAnchor = transcriptAnchor,
     historyLoading = historyLoading,
+    sessionCreating = sessionCreating,
     activeRunCount = selectedActiveRun.count,
     activeRunId = selectedActiveRun.runId,
     activeRunClockKey = selectedActiveRun.clockKey,
@@ -1219,6 +1228,7 @@ internal fun ChatScreen(
     questions = questionsForSession(questions, sessionKey, mainSessionKey, activeAgentId),
     streamingAssistantText = streamingAssistantText,
     streamingThinkingText = streamingThinkingText,
+    processPreviewLines = processPreviewLines,
     livePhaseCheckpoints = livePhaseCheckpoints,
     onToolDetail = { detail -> toolDetailSheet = detail },
     healthOk = healthOk,
@@ -1233,7 +1243,6 @@ internal fun ChatScreen(
     onResolveQuestion = viewModel::resolveChatQuestion,
     onQuestionDraftChanged = viewModel::updateChatQuestionDraft,
     onSkipQuestion = viewModel::skipChatQuestion,
-    onStarterPrompt = { prompt -> inputDrafts[composerOwner] = prompt },
     onQuoteMessage = { quote ->
       viewModel.setChatQuoteDraft(quote, composerOwner)
       composerFocusRequest++
@@ -1371,8 +1380,7 @@ internal fun ChatScreen(
                 .mapNotNull { message ->
                   chatMessagePlainText(message.content.filter { it.toolActivity == null })
                     .takeIf(String::isNotBlank)
-                }
-                .joinToString("\n\n")
+                }.joinToString("\n\n")
             if (shareText.isBlank()) return@ChatShareSelectionBar
             sharePanelPayload =
               ChatSharePanelPayload(
@@ -1535,8 +1543,6 @@ internal fun ChatScreen(
       healthOk = healthOk,
       gatewayOffline = gatewayOffline,
       gatewayConnecting = gatewayConnecting,
-      showOfflineNotice = showOfflineNotice,
-      offlineStatus = offlineStatus,
       pendingRunCount = pendingRunCount,
       shareStaging = shareStaging,
       sendInFlight = sendInFlight,
@@ -1675,16 +1681,7 @@ internal fun ChatScreen(
         if (canChangeThinking()) viewModel.setChatThinkingLevel(level)
       },
       onToggleTalk = onToggleTalk,
-      onFixConnection = onOpenGatewaySettings,
       onOpenProvidersModels = onOpenProvidersModels,
-      onCopyDiagnostics = {
-        copyGatewayDiagnosticsReport(
-          context = context,
-          screen = "chat composer",
-          gatewayAddress = gatewayAddress,
-          statusText = offlineStatus,
-        )
-      },
       onAbort = viewModel::abortChat,
       onSend = {
         // Re-read the ViewModel so a stale click callback cannot beat StateFlow recomposition.
@@ -1913,8 +1910,6 @@ private fun ChatHeader(
   healthOk: Boolean,
   pendingRunCount: Int,
   sessionCreating: Boolean,
-  /** Gates the capsule's new-chat half; the actions half is always live. */
-  newChatEnabled: Boolean,
   /** Backdrop the actions menu blurs: the chat transcript. */
   hazeState: HazeState? = null,
   backdrop: Backdrop? = null,
@@ -1966,8 +1961,7 @@ private fun ChatHeader(
           // Extend the glass beyond the content row so its lower fade is
           // gradual instead of ending at the first transcript line.
           bottom = 56.dp,
-        )
-        .heightIn(min = ClawTheme.spacing.touchTarget),
+        ).heightIn(min = ClawTheme.spacing.touchTarget),
   ) {
     Box(
       modifier =
@@ -2083,7 +2077,6 @@ private fun ChatHeader(
         leftIcon = MiuixIcons.Medium.MiuixEdit,
         leftContentDescription = nativeString("New chat"),
         onLeftClick = onNewChat,
-        leftEnabled = newChatEnabled,
         rightIcon = MiuixIcons.Medium.MiuixMore,
         rightContentDescription = nativeString("Chat actions"),
         onRightClick = { onActionsMenuExpandedChange(!actionsMenuExpanded) },
@@ -2104,6 +2097,7 @@ private fun ChatHeader(
 @Composable
 private fun ChatMessageList(
   sessionKey: String,
+  displayName: String,
   fullMessageOwner: ChatComposerOwner,
   selectionGeneration: Long,
   gatewayCatalogRevision: Long,
@@ -2112,6 +2106,7 @@ private fun ChatMessageList(
   messages: List<ChatMessage>,
   transcriptAnchor: ChatTranscriptAnchorState?,
   historyLoading: Boolean,
+  sessionCreating: Boolean,
   activeRunCount: Int,
   activeRunId: String?,
   activeRunClockKey: String?,
@@ -2121,6 +2116,7 @@ private fun ChatMessageList(
   questions: List<ChatQuestionPrompt>,
   streamingAssistantText: String?,
   streamingThinkingText: String?,
+  processPreviewLines: Int,
   livePhaseCheckpoints: List<ChatLivePhaseCheckpoint> = emptyList(),
   onToolDetail: (ToolActivityDetail) -> Unit,
   healthOk: Boolean,
@@ -2132,7 +2128,6 @@ private fun ChatMessageList(
   onResolveQuestion: (ChatQuestionPrompt, Map<String, List<String>>) -> Unit,
   onQuestionDraftChanged: (ChatQuestionPrompt, (ChatQuestionDraft) -> ChatQuestionDraft) -> Unit,
   onSkipQuestion: (ChatQuestionPrompt) -> Unit,
-  onStarterPrompt: (String) -> Unit,
   onQuoteMessage: (ChatQuoteDraft) -> Unit,
   textSelection: ChatTextSelectionController,
   sessionActionsEnabled: Boolean,
@@ -2184,7 +2179,7 @@ private fun ChatMessageList(
         detailText = text,
         detailLabel = "思考内容",
         iconOverride = Icons.Outlined.Lightbulb,
-      )
+      ),
     )
   }
   val latestUserMessageIndex = messages.indexOfLast { it.role.trim().equals("user", ignoreCase = true) }
@@ -2226,6 +2221,7 @@ private fun ChatMessageList(
         outboxItems = outboxItems,
         recoveryOutboxItems = recoveryOutboxItems,
         questions = questions,
+        processPreviewLines = processPreviewLines,
       )
     }
   val context = LocalContext.current
@@ -2301,6 +2297,7 @@ private fun ChatMessageList(
   }
   val persistedRevealTracker = remember(sessionKey) { PersistedRevealTracker() }
   persistedRevealTracker.observeActiveRun(activeRunCount)
+  persistedRevealTracker.observeLoading(historyLoading || sessionCreating)
   val readerScroll =
     rememberChatReaderScrollController(
       sessionKey = sessionKey,
@@ -2373,449 +2370,460 @@ private fun ChatMessageList(
   var turnTopReserve by remember { mutableStateOf(0.dp) }
   CompositionLocalProvider(LocalClawMorphMenuHost provides morphHost) {
     Box(modifier = modifier) {
-    ChatPaneLayout(
-    tabletopPanes = tabletopPanes,
-    features = features,
-    minimumInputHeight = minimumChatInputHeight(composerStyle),
-    composerBottomInset = composerBottomInset,
-    minimumHeaderHeight = minimumHeaderHeight,
-    minimumReaderHeight = minimumReaderHeight,
-    touchTarget = ClawTheme.spacing.touchTarget,
-    // Fill the wrapping overlay Box; IME padding moves pane and overlay together.
-    modifier = Modifier.fillMaxSize(),
-    headerModifier = headerModifier,
-    bodyModifier = bodyModifier,
-    backdropSourceModifier = backdropSourceModifier,
-    header = { compact, tabletop -> header(compact, tabletop) },
-    status = conversationStatus,
-    composer = { compact, tabletop -> composer(compact, tabletop) },
-    transcript = { headerReserve ->
-      SideEffect { turnTopReserve = headerReserve }
-      CompositionLocalProvider(
-        LocalChatReaderNavigation provides readerScroll.navigation,
-        // Long-press menus are launched from deep inside the rows; publishing
-        // here spares every bubble a `hazeState` parameter.
-        LocalClawHazeState provides hazeState,
-        LocalChatTextSelectionController provides textSelection,
-        // The registry stays on for the whole transcript: Text only reports its layout
-        // once, so registering on demand would leave selection mode without geometry.
-        LocalChatTextHitRegistry provides textSelection.registry,
-      ) {
-        ChatMessageDisclosure(
-          messages = messages,
-          owner = fullMessageOwner,
-          selectionGeneration = selectionGeneration,
-          catalogRevision = gatewayCatalogRevision,
-          prepareRead = prepareFullMessageRead,
-        ) { visibleContent, disclosure ->
-          Box(modifier = Modifier.fillMaxSize()) {
-          Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            LazyColumn(
-              modifier = Modifier.fillMaxSize().nestedScroll(readerScroll.nestedScrollConnection).onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
-              state = readerScroll.listState,
-              reverseLayout = true,
-              // reverseLayout swaps contentPadding top/bottom semantics: the
-              // padding above the oldest message (visually the top) is the
-              // `top` argument. The header reserve goes there so the oldest
-              // message clears the bar when the list is scrolled all the way
-              // up, while the list itself still slides underneath the bar.
-              // The transcript extends behind the glass composer so its backdrop
-              // remains visible, but the newest row still needs a scrollable
-              // landing zone above that overlay.
-              contentPadding =
-                PaddingValues(
-                  top = 3.dp + headerReserve,
-                  // The list still reaches the pane's bottom edge so the glass
-                  // keeps content behind it, but the resting scroll position
-                  // leaves the newest row clear of the floating bar.
-                  bottom =
-                    if (composerStyle == ComposerBarStyle.Simple) {
-                      chatComposerClearance(composerStyle, composerBottomInset)
-                    } else {
-                      6.dp + minimumChatInputHeight()
-                    },
-                ),
-            ) {
-              itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { index, item ->
-                // reverseLayout: the item visually above this one sits at index + 1.
-                val spacingAbove = chatTimelineRowSpacing(timeline.items.getOrNull(index + 1), item)
-                val revealKey = chatTimelineItemKey(item)
-                // Consumed once per key: recycling the row later must not replay it.
-                val animateReveal = remember(revealKey, revealKeys) { revealTracker.consume(revealKey) }
-                // Process rows are siblings of the message bubble, not its
-                // children: without the same share-picker inset a thinking or
-                // tool chain would stay behind while its answer glides right.
-                val shiftsWithSharePicker =
-                  item is ChatTimelineItem.Thinking ||
-                    item is ChatTimelineItem.PendingTools ||
-                    item is ChatTimelineItem.CompletedTools ||
-                    item is ChatTimelineItem.SubagentActivity ||
-                    item is ChatTimelineItem.CollapsedSteps ||
-                    item is ChatTimelineItem.StreamingAssistant
-                val shareRowInset =
-                  rememberChatShareStartInset(shareSelectionActive, shiftsWithSharePicker)
-                Column(modifier = Modifier.padding(top = spacingAbove).offset(x = shareRowInset)) {
-                ChatReaderItem(revealKey) {
-                  when (item) {
-                    is ChatTimelineItem.Message -> {
-                      // Selection keys are server-side transcript ids (entryId):
-                      // the create endpoint has never heard of the client-local
-                      // ChatMessage.id, and rows without an entryId cannot be shared.
-                      val shareEntryId = chatShareableEntryId(item)
-                      // Only agent bubbles travel right; a user bubble is already
-                      // clear of the checkbox rail on the left.
-                      val agentRow = item.message.role.trim().equals("assistant", ignoreCase = true)
-                      // Never hand the long-press menu a null share action: its
-                      // fallback is the legacy direct text share. Rows restored
-                      // from the transcript cache carry no entryId until the
-                      // live history refresh lands, so a tap in that window
-                      // explains the wait instead of silently switching flows.
-                      val shareSeed: () -> Unit = {
-                        val id = chatShareableEntryId(item)
-                        if (id == null) {
-                          Toast.makeText(context, "会话还在同步，请稍后再分享", Toast.LENGTH_SHORT).show()
-                        } else {
-                          // Freeze following before the picker opens: a new
-                          // stream delta must not yank the list while the user
-                          // is choosing older rows.
-                          readerScroll.navigation.pause()
-                          onEnterShareSelection(
-                            chatShareSelectionSeed(timeline.items, id),
-                            shareableMessageIds,
-                          )
-                        }
-                      }
-                      ChatShareSelectionRow(
-                        selectable = shareEntryId != null,
-                        shiftContent = shareEntryId != null && agentRow,
-                        selectionActive = shareSelectionActive,
-                        selected = shareEntryId != null && shareEntryId in selectedShareIds,
-                        onToggle = { shareEntryId?.let(onToggleShareSelection) },
-                        testTag = "chat-share-select:${item.message.id}",
-                      ) {
-                        val messageRevealText =
-                          item.message.content
-                            .lastOrNull { part -> part.type == "text" && !part.text.isNullOrBlank() }
-                            ?.text
-                            .orEmpty()
-                        // An answer that only landed as a persisted row (never streamed)
-                        // gets the same short blur entrance; a streamed handoff stays
-                        // untouched so no shown text replays.
-                        val persistedEntrance =
-                          item.message.id == latestAssistantId &&
-                            persistedRevealTracker.shouldAnimateEntrance(
-                              id = item.message.id,
-                              activeRunCount = activeRunCount,
-                              lastLiveText = lastLiveAnswerText,
-                              text = messageRevealText,
-                            )
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                          ChatBubble(
-                            blockRevealKey = if (persistedEntrance) "message:${item.message.id}" else null,
-                            blockRevealAnimate = persistedEntrance,
-                            messageId = item.message.id,
-                            entryId = item.message.entryId,
-                            role = item.message.role,
-                            live = false,
-                            content = visibleContent(item.message).filter { it.toolActivity == null },
-                            timestampMs = item.message.timestampMs.takeIf { item.showTimestamp },
-                            workDurationMs = item.workDurationMs,
-                            onQuoteMessage = onQuoteMessage,
-                            onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
-                            sessionActionsEnabled = sessionActionsEnabled,
-                            onRewindMessage = onRewindMessage,
-                            onForkMessage = onForkMessage,
-                            onShare = shareSeed,
-                            selectionActive = shareSelectionActive,
-                            speechState = speechState,
-                            onToggleListen = onToggleListen,
-                            inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
-                            inlineWidgetResolverReady = healthOk,
-                            resolveInlineWidgetResource = resolveInlineWidgetResource,
-                            loadImageArtifact = loadImageArtifact,
-                            loadMediaArtifact = loadMediaArtifact,
-                            senderLabel = item.message.senderLabel,
-                            disclosure = { disclosure(item.message) },
-                            onShowThinking = onShowThinkingDetail,
-                          )
-                          // Every finished reply owns a persistent action bar, history rows
-                          // included; only the row that just landed plays the entrance.
-                          if (chatAssistantReplyContent(item) != null) {
-                            val retryEntryId = chatRetrySourceEntryId(timeline.items, index)
-                            ChatAssistantActionBar(
-                              messageId = item.message.id,
-                              copyText = chatMessagePlainText(visibleContent(item.message).filter { it.toolActivity == null }),
-                              onShare = shareSeed,
-                              retryEnabled = sessionActionsEnabled,
-                              onRetry = retryEntryId?.let { id -> { onRetryAssistantMessage(id) } },
-                              animateEntrance = animateReveal,
-                              pickerActive = shareSelectionActive,
-                            )
-                          }
-                        }
-                      }
-                    }
-
-                    is ChatTimelineItem.OutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                        onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
-                      )
-                    }
-
-                    is ChatTimelineItem.RecoveryOutboxCommand -> {
-                      ChatOutboxBubble(
-                        item = item.item,
-                        retryEnabled = false,
-                        onRetry = { onRetryOutbox(item.item.id) },
-                        onDelete = { onDeleteOutbox(item.item.id) },
-                        onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
-                      )
-                    }
-
-                    is ChatTimelineItem.OutboxRecoveryHeader -> {
-                      ChatNotice(
-                        title = nativeString("Messages to recover"),
-                        body =
-                          nativeString(
-                            "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
-                            item.count,
-                          ),
-                      )
-                    }
-
-                    is ChatTimelineItem.PendingTools -> {
-                      ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
-                        ToolBubble(toolCalls = item.toolCalls, onToolClick = onToolDetail)
-                      }
-                    }
-
-                    is ChatTimelineItem.CompletedTools -> {
-                      ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
-                        CompletedToolActivity(
-                          tools = item.tools,
-                          stableKey = item.key,
-                          runningIds = item.runningIds,
-                          onToolDetail = onToolDetail,
-                        )
-                      }
-                    }
-
-                    is ChatTimelineItem.SubagentActivity -> {
-                      ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
-                        SubagentActivityRows(
-                          activities = item.activities,
-                          moreWorkingCount = item.moreWorkingCount,
-                        )
-                      }
-                    }
-
-                    is ChatTimelineItem.CollapsedSteps -> {
-                      ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
-                        CollapsedStepsBlock(
-                          steps = item.steps,
-                          expanded = expandedSteps[item.key] == true,
-                          onToggleExpanded = { expandedSteps[item.key] = expandedSteps[item.key] != true },
-                          onToolDetail = onToolDetail,
-                        )
-                      }
-                    }
-
-                    is ChatTimelineItem.QuestionPrompt -> {
-                      ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion)
-                    }
-
-                    is ChatTimelineItem.TurnRecapSummary -> {
-                      ChatTurnRecapRow(item.recap)
-                    }
-
-                    is ChatTimelineItem.SystemNotice -> {
-                      ChatSystemNoticeRow(item)
-                    }
-
-                    is ChatTimelineItem.SystemDivider -> {
-                      ChatSystemDividerRow(item)
-                    }
-                    is ChatTimelineItem.SkillLearnedNotice -> {
-                      if (item.key !in dismissedSkillNoticeKeys) {
-                        ChatSkillLearnedNoticeRow(
-                          item = item,
-                          onDismiss = {
-                            dismissedSkillNoticeKeys = dismissedSkillNoticeKeys + item.key
+      ChatPaneLayout(
+        tabletopPanes = tabletopPanes,
+        features = features,
+        minimumInputHeight = minimumChatInputHeight(composerStyle),
+        composerBottomInset = composerBottomInset,
+        minimumHeaderHeight = minimumHeaderHeight,
+        minimumReaderHeight = minimumReaderHeight,
+        touchTarget = ClawTheme.spacing.touchTarget,
+        // Fill the wrapping overlay Box; IME padding moves pane and overlay together.
+        modifier = Modifier.fillMaxSize(),
+        headerModifier = headerModifier,
+        bodyModifier = bodyModifier,
+        backdropSourceModifier = backdropSourceModifier,
+        header = { compact, tabletop -> header(compact, tabletop) },
+        status = conversationStatus,
+        composer = { compact, tabletop -> composer(compact, tabletop) },
+        transcript = { headerReserve ->
+          SideEffect { turnTopReserve = headerReserve }
+          CompositionLocalProvider(
+            LocalChatReaderNavigation provides readerScroll.navigation,
+            // Long-press menus are launched from deep inside the rows; publishing
+            // here spares every bubble a `hazeState` parameter.
+            LocalClawHazeState provides hazeState,
+            LocalChatTextSelectionController provides textSelection,
+            // The registry stays on for the whole transcript: Text only reports its layout
+            // once, so registering on demand would leave selection mode without geometry.
+            LocalChatTextHitRegistry provides textSelection.registry,
+          ) {
+            ChatMessageDisclosure(
+              messages = messages,
+              owner = fullMessageOwner,
+              selectionGeneration = selectionGeneration,
+              catalogRevision = gatewayCatalogRevision,
+              prepareRead = prepareFullMessageRead,
+            ) { visibleContent, disclosure ->
+              Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                  LazyColumn(
+                    modifier = Modifier.fillMaxSize().nestedScroll(readerScroll.nestedScrollConnection).onGloballyPositioned(readerScroll.navigation.anchors::viewportPlaced),
+                    state = readerScroll.listState,
+                    reverseLayout = true,
+                    // reverseLayout swaps contentPadding top/bottom semantics: the
+                    // padding above the oldest message (visually the top) is the
+                    // `top` argument. The header reserve goes there so the oldest
+                    // message clears the bar when the list is scrolled all the way
+                    // up, while the list itself still slides underneath the bar.
+                    // The transcript extends behind the glass composer so its backdrop
+                    // remains visible, but the newest row still needs a scrollable
+                    // landing zone above that overlay.
+                    contentPadding =
+                      PaddingValues(
+                        top = 3.dp + headerReserve,
+                        // The list still reaches the pane's bottom edge so the glass
+                        // keeps content behind it, but the resting scroll position
+                        // leaves the newest row clear of the floating bar.
+                        bottom =
+                          if (composerStyle == ComposerBarStyle.Simple) {
+                            chatComposerClearance(composerStyle, composerBottomInset)
+                          } else {
+                            6.dp + minimumChatInputHeight()
                           },
-                        )
-                      }
-                    }
+                      ),
+                  ) {
+                    itemsIndexed(items = timeline.items, key = { _, item -> chatTimelineItemKey(item) }) { index, item ->
+                      // reverseLayout: the item visually above this one sits at index + 1.
+                      val spacingAbove = chatTimelineRowSpacing(timeline.items.getOrNull(index + 1), item)
+                      val revealKey = chatTimelineItemKey(item)
+                      // Consumed once per key: recycling the row later must not replay it.
+                      val animateReveal = remember(revealKey, revealKeys) { revealTracker.consume(revealKey) }
+                      // Process rows are siblings of the message bubble, not its
+                      // children: without the same share-picker inset a thinking or
+                      // tool chain would stay behind while its answer glides right.
+                      val shiftsWithSharePicker =
+                        item is ChatTimelineItem.Thinking ||
+                          item is ChatTimelineItem.PendingTools ||
+                          item is ChatTimelineItem.CompletedTools ||
+                          item is ChatTimelineItem.SubagentActivity ||
+                          item is ChatTimelineItem.CollapsedSteps ||
+                          item is ChatTimelineItem.StreamingAssistant
+                      val shareRowInset =
+                        rememberChatShareStartInset(shareSelectionActive, shiftsWithSharePicker)
+                      Column(modifier = Modifier.padding(top = spacingAbove).offset(x = shareRowInset)) {
+                        ChatReaderItem(revealKey) {
+                          when (item) {
+                            is ChatTimelineItem.Message -> {
+                              // Selection keys are server-side transcript ids (entryId):
+                              // the create endpoint has never heard of the client-local
+                              // ChatMessage.id, and rows without an entryId cannot be shared.
+                              val shareEntryId = chatShareableEntryId(item)
+                              // Only agent bubbles travel right; a user bubble is already
+                              // clear of the checkbox rail on the left.
+                              val agentRow =
+                                item.message.role
+                                  .trim()
+                                  .equals("assistant", ignoreCase = true)
+                              // Never hand the long-press menu a null share action: its
+                              // fallback is the legacy direct text share. Rows restored
+                              // from the transcript cache carry no entryId until the
+                              // live history refresh lands, so a tap in that window
+                              // explains the wait instead of silently switching flows.
+                              val shareSeed: () -> Unit = {
+                                val id = chatShareableEntryId(item)
+                                if (id == null) {
+                                  Toast.makeText(context, "会话还在同步，请稍后再分享", Toast.LENGTH_SHORT).show()
+                                } else {
+                                  // Freeze following before the picker opens: a new
+                                  // stream delta must not yank the list while the user
+                                  // is choosing older rows.
+                                  readerScroll.navigation.pause()
+                                  onEnterShareSelection(
+                                    chatShareSelectionSeed(timeline.items, id),
+                                    shareableMessageIds,
+                                  )
+                                }
+                              }
+                              ChatShareSelectionRow(
+                                selectable = shareEntryId != null,
+                                shiftContent = shareEntryId != null && agentRow,
+                                selectionActive = shareSelectionActive,
+                                selected = shareEntryId != null && shareEntryId in selectedShareIds,
+                                onToggle = { shareEntryId?.let(onToggleShareSelection) },
+                                testTag = "chat-share-select:${item.message.id}",
+                              ) {
+                                val messageRevealText =
+                                  item.message.content
+                                    .lastOrNull { part -> part.type == "text" && !part.text.isNullOrBlank() }
+                                    ?.text
+                                    .orEmpty()
+                                // An answer that only landed as a persisted row (never streamed)
+                                // gets the same short blur entrance; a streamed handoff stays
+                                // untouched so no shown text replays.
+                                val persistedEntrance =
+                                  (item.message.id == latestAssistantId || revealKey == firstRowKey) &&
+                                    persistedRevealTracker.shouldAnimateEntrance(
+                                      id = item.message.id,
+                                      activeRunCount = activeRunCount,
+                                      lastLiveText = lastLiveAnswerText,
+                                      text = messageRevealText,
+                                    )
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                  ChatBubble(
+                                    blockRevealKey = if (persistedEntrance) "message:${item.message.id}" else null,
+                                    blockRevealAnimate = persistedEntrance,
+                                    messageId = item.message.id,
+                                    entryId = item.message.entryId,
+                                    role = item.message.role,
+                                    live = false,
+                                    content = visibleContent(item.message).filter { it.toolActivity == null },
+                                    timestampMs = item.message.timestampMs.takeIf { item.showTimestamp },
+                                    workDurationMs = item.workDurationMs,
+                                    onQuoteMessage = onQuoteMessage,
+                                    onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
+                                    sessionActionsEnabled = sessionActionsEnabled,
+                                    onRewindMessage = onRewindMessage,
+                                    onForkMessage = onForkMessage,
+                                    onShare = shareSeed,
+                                    selectionActive = shareSelectionActive,
+                                    speechState = speechState,
+                                    onToggleListen = onToggleListen,
+                                    inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
+                                    inlineWidgetResolverReady = healthOk,
+                                    resolveInlineWidgetResource = resolveInlineWidgetResource,
+                                    loadImageArtifact = loadImageArtifact,
+                                    loadMediaArtifact = loadMediaArtifact,
+                                    senderLabel = item.message.senderLabel,
+                                    disclosure = { disclosure(item.message) },
+                                    onShowThinking = onShowThinkingDetail,
+                                  )
+                                  // Only the turn's closing reply owns the action bar. Mid-chain
+                                  // narration also carries text, but copy/share/retry belong to
+                                  // the answer, not to every paragraph the agent emits while it
+                                  // keeps working; a live turn (or one that ended on a tool run)
+                                  // has no finished answer yet.
+                                  if (item.isTurnFinal && chatAssistantReplyContent(item) != null) {
+                                    val retryEntryId = chatRetrySourceEntryId(timeline.items, index)
+                                    ChatAssistantActionBar(
+                                      messageId = item.message.id,
+                                      copyText = chatMessagePlainText(visibleContent(item.message).filter { it.toolActivity == null }),
+                                      onShare = shareSeed,
+                                      retryEnabled = sessionActionsEnabled,
+                                      onRetry = retryEntryId?.let { id -> { onRetryAssistantMessage(id) } },
+                                      animateEntrance = animateReveal,
+                                      pickerActive = shareSelectionActive,
+                                    )
+                                  }
+                                }
+                              }
+                            }
 
-                    is ChatTimelineItem.StreamingAssistant -> {
-                      ChatBubble(
-                        blockRevealKey = item.key,
-                        blockRevealAnimate = activeRunCount > 0 && item.liveTail,
-                        messageId = null,
-                        entryId = null,
-                        role = "assistant",
-                        // Frozen phase segments are already complete; only the
-                        // current tail keeps the live caption and streaming parse.
-                        live = item.liveTail,
-                        content = listOf(ChatMessageContent(text = item.text)),
-                        timestampMs = null,
-                        onQuoteMessage = onQuoteMessage,
-                        onQuoteLinkClick = null,
-                        sessionActionsEnabled = false,
-                        onRewindMessage = onRewindMessage,
-                        onForkMessage = onForkMessage,
-                        speechState = null,
-                        onToggleListen = onToggleListen,
-                        inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
-                        inlineWidgetResolverReady = healthOk,
-                        resolveInlineWidgetResource = resolveInlineWidgetResource,
-                        loadImageArtifact = loadImageArtifact,
-                        loadMediaArtifact = loadMediaArtifact,
-                      )
-                    }
+                            is ChatTimelineItem.OutboxCommand -> {
+                              ChatOutboxBubble(
+                                item = item.item,
+                                onRetry = { onRetryOutbox(item.item.id) },
+                                onDelete = { onDeleteOutbox(item.item.id) },
+                                onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
+                              )
+                            }
 
-                    is ChatTimelineItem.Thinking -> {
-                      ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
-                        if (item.text.isNotBlank()) {
-                          ChatThinkingBlock(
-                            text = item.text,
-                            streaming = item.streaming,
-                            onClick = { onToolDetail(thinkingToolDetail(item)) },
-                          )
-                        } else {
-                          // No reasoning streamed (or the model is not thinking):
-                          // fall back to the plain activity indicator.
-                          val run = workingRun
-                          if (run != null) {
-                            ChatTypingIndicatorBubble(
-                              runKey = run.clockKey,
-                              observedAtElapsedMs = run.observedAtElapsedMs,
-                              outputTokens = run.outputTokens,
-                            )
+                            is ChatTimelineItem.RecoveryOutboxCommand -> {
+                              ChatOutboxBubble(
+                                item = item.item,
+                                retryEnabled = false,
+                                onRetry = { onRetryOutbox(item.item.id) },
+                                onDelete = { onDeleteOutbox(item.item.id) },
+                                onQuoteLinkClick = { quote -> jumpToQuotedMessage(index, quote) },
+                              )
+                            }
+
+                            is ChatTimelineItem.OutboxRecoveryHeader -> {
+                              ChatNotice(
+                                title = nativeString("Messages to recover"),
+                                body =
+                                  nativeString(
+                                    "\${item.count} message(s) need recovery. Re-enter anything you want to keep, then delete these rows.",
+                                    item.count,
+                                  ),
+                              )
+                            }
+
+                            is ChatTimelineItem.PendingTools -> {
+                              ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
+                                ToolBubble(toolCalls = item.toolCalls, onToolClick = onToolDetail)
+                              }
+                            }
+
+                            is ChatTimelineItem.CompletedTools -> {
+                              ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
+                                CompletedToolActivity(
+                                  tools = item.tools,
+                                  stableKey = item.key,
+                                  runningIds = item.runningIds,
+                                  onToolDetail = onToolDetail,
+                                )
+                              }
+                            }
+
+                            is ChatTimelineItem.SubagentActivity -> {
+                              ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
+                                SubagentActivityRows(
+                                  activities = item.activities,
+                                  moreWorkingCount = item.moreWorkingCount,
+                                )
+                              }
+                            }
+
+                            is ChatTimelineItem.CollapsedSteps -> {
+                              ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
+                                CollapsedStepsBlock(
+                                  steps = item.steps,
+                                  expanded = expandedSteps[item.key] ?: item.live,
+                                  live = item.live,
+                                  onToggleExpanded = { expandedSteps[item.key] = !(expandedSteps[item.key] ?: item.live) },
+                                  onToolDetail = onToolDetail,
+                                  visibleLimit = item.visibleLimit,
+                                  previewRows = processPreviewLines,
+                                )
+                              }
+                            }
+
+                            is ChatTimelineItem.QuestionPrompt -> {
+                              ChatQuestionCard(prompt = item.prompt, onDraftChanged = onQuestionDraftChanged, onSubmit = onResolveQuestion, onSkip = onSkipQuestion)
+                            }
+
+                            is ChatTimelineItem.TurnRecapSummary -> {
+                              ChatTurnRecapRow(item.recap)
+                            }
+
+                            is ChatTimelineItem.SystemNotice -> {
+                              ChatSystemNoticeRow(item)
+                            }
+
+                            is ChatTimelineItem.SystemDivider -> {
+                              ChatSystemDividerRow(item)
+                            }
+
+                            is ChatTimelineItem.SkillLearnedNotice -> {
+                              if (item.key !in dismissedSkillNoticeKeys) {
+                                ChatSkillLearnedNoticeRow(
+                                  item = item,
+                                  onDismiss = {
+                                    dismissedSkillNoticeKeys = dismissedSkillNoticeKeys + item.key
+                                  },
+                                )
+                              }
+                            }
+
+                            is ChatTimelineItem.StreamingAssistant -> {
+                              ChatBubble(
+                                blockRevealKey = item.key,
+                                blockRevealAnimate = activeRunCount > 0 && item.liveTail,
+                                messageId = null,
+                                entryId = null,
+                                role = "assistant",
+                                // Frozen phase segments are already complete; only the
+                                // current tail keeps the live caption and streaming parse.
+                                live = item.liveTail,
+                                content = listOf(ChatMessageContent(text = item.text)),
+                                timestampMs = null,
+                                onQuoteMessage = onQuoteMessage,
+                                onQuoteLinkClick = null,
+                                sessionActionsEnabled = false,
+                                onRewindMessage = onRewindMessage,
+                                onForkMessage = onForkMessage,
+                                speechState = null,
+                                onToggleListen = onToggleListen,
+                                inlineMediaPlaybackBlocked = inlineMediaPlaybackBlocked,
+                                inlineWidgetResolverReady = healthOk,
+                                resolveInlineWidgetResource = resolveInlineWidgetResource,
+                                loadImageArtifact = loadImageArtifact,
+                                loadMediaArtifact = loadMediaArtifact,
+                              )
+                            }
+
+                            is ChatTimelineItem.Thinking -> {
+                              ChatChainReveal(revealKey = revealKey, animate = animateReveal) {
+                                if (item.text.isNotBlank()) {
+                                  ChatThinkingBlock(
+                                    text = item.text,
+                                    streaming = item.streaming,
+                                    onClick = { onToolDetail(thinkingToolDetail(item)) },
+                                  )
+                                } else {
+                                  // No reasoning streamed (or the model is not thinking):
+                                  // fall back to the plain activity indicator.
+                                  val run = workingRun
+                                  if (run != null) {
+                                    ChatTypingIndicatorBubble(
+                                      runKey = run.clockKey,
+                                      observedAtElapsedMs = run.observedAtElapsedMs,
+                                      outputTokens = run.outputTokens,
+                                    )
+                                  }
+                                }
+                              }
+                            }
                           }
                         }
                       }
-                    }
                     }
                   }
+
+                  if (timeline.items.isEmpty()) {
+                    if (showChatLoadingPlaceholder(historyLoading = historyLoading, healthOk = healthOk, gatewayOffline = gatewayOffline)) {
+                      ClawLoadingState(title = nativeString("Loading thread"), modifier = Modifier.align(Alignment.Center))
+                    } else {
+                      EmptyChatHint(
+                        displayName = displayName,
+                        healthOk = healthOk,
+                        gatewayOffline = gatewayOffline,
+                        loading = historyLoading || sessionCreating,
+                        modifier = Modifier.align(Alignment.Center),
+                      )
+                    }
+                  }
+                  // Floating "back to latest" pill: it hides while the list is moving so it
+                  // never rides along under the finger, and returns once the scroll settles.
+                  // The share picker owns the same bottom slot, so it retires it entirely.
+                  ClawJumpToLatestButton(
+                    visible =
+                      readerScroll.showJumpToLatest &&
+                        !readerScroll.scrolling &&
+                        !shareSelectionActive &&
+                        !textSelection.active,
+                    onClick = readerScroll.jumpToLatest,
+                    modifier =
+                      Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = chatComposerClearance(composerStyle, composerBottomInset)),
+                  )
                 }
               }
             }
-
-            if (timeline.items.isEmpty()) {
-              if (showChatLoadingPlaceholder(historyLoading = historyLoading, healthOk = healthOk, gatewayOffline = gatewayOffline)) {
-                ClawLoadingState(title = nativeString("Loading thread"), modifier = Modifier.align(Alignment.Center))
-              } else {
-                EmptyChatHint(
-                  healthOk = healthOk,
-                  gatewayOffline = gatewayOffline,
-                  onStarterPrompt = onStarterPrompt,
-                  modifier = Modifier.align(Alignment.Center),
-                )
-              }
-            }
-            // Floating "back to latest" pill: it hides while the list is moving so it
-            // never rides along under the finger, and returns once the scroll settles.
-            // The share picker owns the same bottom slot, so it retires it entirely.
-            ClawJumpToLatestButton(
-              visible =
-                readerScroll.showJumpToLatest &&
-                  !readerScroll.scrolling &&
-                  !shareSelectionActive &&
-                  !textSelection.active,
-              onClick = readerScroll.jumpToLatest,
-              modifier =
-                Modifier
-                  .align(Alignment.BottomCenter)
-                  .padding(bottom = chatComposerClearance(composerStyle, composerBottomInset)),
-            )
           }
-          }
+        },
+      )
+      // Predicts "I want to re-read the start of this turn": while the transcript
+      // moves, a small pill hangs under the bar and parks the prompt that opened
+      // the turn at the top of the viewport right there. It is a sibling of the
+      // pane, in the same slot the morph menu uses, because its glass samples the
+      // pane backdrop and a consumer inside that captured layer aborts libhwui.
+      val turnTopScope = rememberCoroutineScope()
+      var turnTopArmed by remember(sessionKey) { mutableStateOf(false) }
+      var turnTopSuppressed by remember(sessionKey) { mutableStateOf(false) }
+      LaunchedEffect(readerScroll.scrolling) {
+        if (readerScroll.scrolling) {
+          // A jump we started ourselves must not bring the pill straight back.
+          if (!turnTopSuppressed) turnTopArmed = true
+        } else if (turnTopArmed) {
+          delay(CHAT_TURN_TOP_PILL_IDLE_MS)
+          turnTopArmed = false
         }
       }
-    },
-    )
-    // Predicts "I want to re-read the start of this turn": while the transcript
-    // moves, a small pill hangs under the bar and parks the prompt that opened
-    // the turn at the top of the viewport right there. It is a sibling of the
-    // pane, in the same slot the morph menu uses, because its glass samples the
-    // pane backdrop and a consumer inside that captured layer aborts libhwui.
-    val turnTopScope = rememberCoroutineScope()
-    var turnTopArmed by remember(sessionKey) { mutableStateOf(false) }
-    var turnTopSuppressed by remember(sessionKey) { mutableStateOf(false) }
-    LaunchedEffect(readerScroll.scrolling) {
-      if (readerScroll.scrolling) {
-        // A jump we started ourselves must not bring the pill straight back.
-        if (!turnTopSuppressed) turnTopArmed = true
-      } else if (turnTopArmed) {
-        delay(CHAT_TURN_TOP_PILL_IDLE_MS)
-        turnTopArmed = false
-      }
-    }
-    // Two coordinate spaces: the pill is placed in pane space, where the bar's
-    // foot is reserve - 8dp, while the scroll target lives in transcript space,
-    // whose top edge sits the pane inset (10dp) lower. Both work out to the same
-    // line — 2dp under the bar — so the pill sits exactly where the prompt lands.
-    val turnTopPillTop = (turnTopReserve - 6.dp).coerceAtLeast(0.dp)
-    val turnTopPadding = (turnTopReserve - 16.dp).coerceAtLeast(0.dp)
-    val turnTopPx = with(density) { turnTopPadding.roundToPx() }
-    val turnTopTolerancePx = with(density) { 8.dp.roundToPx() }
-    // Streaming hands us a new item list per token; the derived block below must
-    // always read the latest one under a stable state object.
-    val turnTopItems by rememberUpdatedState(timeline.items)
-    // Plain Boolean, so a pixel-by-pixel scroll only recomposes when it flips.
-    val turnTopOffered by remember(readerScroll.listState, turnTopPx, turnTopTolerancePx) {
-      derivedStateOf {
-        chatTurnTopJump(
-          layout = readerScroll.listState.layoutInfo,
-          items = turnTopItems,
-          topPx = turnTopPx,
-          tolerancePx = turnTopTolerancePx,
-        )?.aligned == false
-      }
-    }
-    ClawTurnTopPill(
-      visible =
-        turnTopArmed &&
-          turnTopOffered &&
-          !turnTopSuppressed &&
-          !shareSelectionActive &&
-          !textSelection.active,
-      label = "定位到本消息顶部",
-      backdrop = backdrop,
-      onClick = {
-        val jump =
+      // Two coordinate spaces: the pill is placed in pane space, where the bar's
+      // foot is reserve - 8dp, while the scroll target lives in transcript space,
+      // whose top edge sits the pane inset (10dp) lower. Both work out to the same
+      // line — 2dp under the bar — so the pill sits exactly where the prompt lands.
+      val turnTopPillTop = (turnTopReserve - 6.dp).coerceAtLeast(0.dp)
+      val turnTopPadding = (turnTopReserve - 16.dp).coerceAtLeast(0.dp)
+      val turnTopPx = with(density) { turnTopPadding.roundToPx() }
+      val turnTopTolerancePx = with(density) { 8.dp.roundToPx() }
+      // Streaming hands us a new item list per token; the derived block below must
+      // always read the latest one under a stable state object.
+      val turnTopItems by rememberUpdatedState(timeline.items)
+      // Plain Boolean, so a pixel-by-pixel scroll only recomposes when it flips.
+      val turnTopOffered by remember(readerScroll.listState, turnTopPx, turnTopTolerancePx) {
+        derivedStateOf {
           chatTurnTopJump(
             layout = readerScroll.listState.layoutInfo,
-            items = timeline.items,
+            items = turnTopItems,
             topPx = turnTopPx,
             tolerancePx = turnTopTolerancePx,
-          )
-        if (jump != null) {
-          turnTopArmed = false
-          turnTopSuppressed = true
-          readerScroll.navigation.launch(turnTopScope) {
-            try {
-              readerScroll.listState.animateTurnTopJump(
-                anchorIndex = jump.anchorIndex,
-                scrollOffset = jump.scrollOffset,
-                topPx = turnTopPx,
-              )
-            } finally {
-              turnTopSuppressed = false
+          )?.aligned == false
+        }
+      }
+      ClawTurnTopPill(
+        visible =
+          turnTopArmed &&
+            turnTopOffered &&
+            !turnTopSuppressed &&
+            !shareSelectionActive &&
+            !textSelection.active,
+        label = "定位到本消息顶部",
+        backdrop = backdrop,
+        onClick = {
+          val jump =
+            chatTurnTopJump(
+              layout = readerScroll.listState.layoutInfo,
+              items = timeline.items,
+              topPx = turnTopPx,
+              tolerancePx = turnTopTolerancePx,
+            )
+          if (jump != null) {
+            turnTopArmed = false
+            turnTopSuppressed = true
+            readerScroll.navigation.launch(turnTopScope) {
+              try {
+                readerScroll.listState.animateTurnTopJump(
+                  anchorIndex = jump.anchorIndex,
+                  scrollOffset = jump.scrollOffset,
+                  topPx = turnTopPx,
+                )
+              } finally {
+                turnTopSuppressed = false
+              }
             }
           }
-        }
-      },
-      modifier =
-        Modifier
-          .align(Alignment.TopCenter)
-          .padding(top = turnTopPillTop),
-    )
-    // Above every pane slot, including the header the capsule lives in.
-    overlay()
+        },
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = turnTopPillTop),
+      )
+      // Above every pane slot, including the header the capsule lives in.
+      overlay()
     }
   }
 }
@@ -2834,11 +2842,23 @@ private const val CHAT_TURN_TOP_PILL_IDLE_MS = 2_500L
  */
 private class PersistedRevealTracker {
   private var hadActiveRun = false
+  private var loadingStarted = false
+  private var loadingRevealReady = false
   private val seen = HashSet<String>()
   private var animatingId: String? = null
 
   fun observeActiveRun(activeRunCount: Int) {
     if (activeRunCount > 0) hadActiveRun = true
+  }
+
+  fun observeLoading(loading: Boolean) {
+    if (loading) {
+      loadingStarted = true
+      loadingRevealReady = false
+    } else if (loadingStarted) {
+      loadingStarted = false
+      loadingRevealReady = true
+    }
   }
 
   fun shouldAnimateEntrance(
@@ -2848,6 +2868,12 @@ private class PersistedRevealTracker {
     text: String,
   ): Boolean {
     if (activeRunCount > 0) hadActiveRun = true
+    val loadReveal = loadingRevealReady && seen.add(id)
+    if (loadReveal) {
+      loadingRevealReady = false
+      animatingId = id
+      return true
+    }
     // The terminal/history message can land while the run is still settling;
     // do not require activeRunCount == 0 or that final block never animates.
     if (seen.add(id) && hadActiveRun && text.isNotBlank()) {
@@ -2903,50 +2929,79 @@ internal class ChatWorkingRunTracker(
   }
 }
 
-internal const val CHAT_OFFLINE_NOTICE_DELAY_MS = 10_000L
-
-internal fun isTransientGatewayConnectionStatus(statusText: String): Boolean =
-  statusText.trim() == "Connecting…" || statusText.trim() == "Reconnecting…"
-
-internal fun shouldKeepGatewayOfflineNoticeInline(isNetworkFailure: Boolean): Boolean = isNetworkFailure
-
 internal fun showChatLoadingPlaceholder(
   historyLoading: Boolean,
   healthOk: Boolean,
   gatewayOffline: Boolean,
 ): Boolean = historyLoading && !healthOk && !gatewayOffline
 
+internal fun resolveGreetingDisplayName(profileDisplayName: String?): String =
+  profileDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: "朋友"
+
 @Composable
 private fun EmptyChatHint(
+  displayName: String,
   healthOk: Boolean,
   gatewayOffline: Boolean,
-  onStarterPrompt: (String) -> Unit,
+  loading: Boolean,
   modifier: Modifier = Modifier,
 ) {
+  val greetingProgress by
+    animateFloatAsState(
+      targetValue = if (loading) 0f else 1f,
+      animationSpec = tween(CHAIN_REVEAL_MS, easing = FastOutSlowInEasing),
+      label = "chatGreetingReveal",
+    )
+  val greetingModifier =
+    if (greetingProgress < 1f) {
+      Modifier
+        .graphicsLayer { alpha = greetingProgress }
+        .chainRevealBlur(greetingProgress)
+    } else {
+      Modifier
+    }
   Column(
-    modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp),
+    modifier = modifier.then(greetingModifier).fillMaxWidth().padding(horizontal = 28.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (healthOk) {
+        Text(
+          text = "嗨，${displayName.trim().ifEmpty { "朋友" }}，想要聊些什么？",
+          style =
+            ClawTheme.type.title.copy(
+              fontSize = 28.sp,
+              lineHeight = 1.2.em,
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = (-0.4).sp,
+            ),
+          color = ClawTheme.colors.text,
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 28.sp),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      } else {
+        Text(
+          text = if (gatewayOffline) nativeString("Gateway offline") else nativeString("Chat not ready"),
+          style =
+            ClawTheme.type.title.copy(
+              fontSize = 28.sp,
+              lineHeight = 36.sp,
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = (-0.4).sp,
+            ),
+          color = ClawTheme.colors.text,
+          textAlign = TextAlign.Center,
+        )
+      }
       Text(
         text =
           if (healthOk) {
-            nativeString("Ready when you are")
+            nativeString("把你的想法交给我，我们从这里开始。")
           } else if (gatewayOffline) {
-            nativeString("Gateway offline")
-          } else {
-            nativeString("Chat not ready")
-          },
-        style = ClawTheme.type.title.copy(fontSize = 18.sp, lineHeight = 23.sp),
-        color = ClawTheme.colors.text,
-      )
-      Text(
-        text =
-          if (healthOk) {
-            nativeString("Start with a prompt, or use voice.")
-          } else if (gatewayOffline) {
-            nativeString("Use the recovery options below to reconnect.")
+            nativeString("网关恢复连接后就可以开始对话。")
           } else {
             nativeString("Use Refresh chat to check Gateway health.")
           },
@@ -2955,99 +3010,8 @@ private fun EmptyChatHint(
         textAlign = TextAlign.Center,
       )
     }
-    if (healthOk) {
-      StarterPromptList(onStarterPrompt = onStarterPrompt)
-    }
   }
 }
-
-@Composable
-private fun ChatOfflineActions(
-  onFixConnection: () -> Unit,
-  onCopyDiagnostics: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Column(
-    modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    ClawPrimaryButton(text = nativeString("Fix connection"), icon = Icons.Default.Cloud, onClick = onFixConnection, modifier = Modifier.fillMaxWidth())
-    ClawSecondaryButton(text = nativeString("Copy diagnostics"), icon = Icons.Default.ContentCopy, onClick = onCopyDiagnostics, modifier = Modifier.fillMaxWidth())
-  }
-}
-
-@Composable
-private fun StarterPromptList(onStarterPrompt: (String) -> Unit) {
-  ClawPanel(contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-    Column {
-      starterPrompts.forEachIndexed { index, prompt ->
-        val message = prompt.message.resolveNativeTextResource()
-        StarterPromptRow(prompt = prompt, onClick = { onStarterPrompt(message) })
-        if (index != starterPrompts.lastIndex) {
-          HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun StarterPromptRow(
-  prompt: StarterPrompt,
-  onClick: () -> Unit,
-) {
-  Surface(onClick = onClick, color = Color.Transparent, contentColor = ClawTheme.colors.text) {
-    Row(
-      modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier
-            .size(30.dp)
-            .background(ClawTheme.colors.surfacePressed, RoundedCornerShape(ClawTheme.radii.row)),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(text = prompt.mark, style = ClawTheme.type.label, color = ClawTheme.colors.text)
-      }
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(text = prompt.title.resolveNativeTextResource(), style = ClawTheme.type.body, color = ClawTheme.colors.text, maxLines = 1)
-        Text(text = prompt.subtitle.resolveNativeTextResource(), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-    }
-  }
-}
-
-internal data class StarterPrompt(
-  val mark: String,
-  val title: NativeText,
-  val subtitle: NativeText,
-  val message: NativeText,
-)
-
-/** Default prompts shown only for an empty, connected session. */
-internal val starterPrompts =
-  listOf(
-    StarterPrompt(
-      mark = "1",
-      title = nativeText("Catch me up"),
-      subtitle = nativeText("Summarize recent threads and next steps."),
-      message = nativeText("Catch me up on my recent OpenClaw threads and suggest next steps."),
-    ),
-    StarterPrompt(
-      mark = "2",
-      title = nativeText("Plan the work"),
-      subtitle = nativeText("Turn a goal into an actionable checklist."),
-      message = nativeText("Help me turn this goal into a practical checklist: "),
-    ),
-    StarterPrompt(
-      mark = "3",
-      title = nativeText("Use this phone"),
-      subtitle = nativeText("Ask OpenClaw to use Android capabilities."),
-      message = nativeText("What can you help me do from this phone right now?"),
-    ),
-  )
 
 @Composable
 internal fun ChatBubble(
@@ -3100,35 +3064,36 @@ internal fun ChatBubble(
     }
   var visibleImageCount = 0
   val displayableContent =
-    content.filter { part ->
-      when (part.type) {
-        "text" -> {
-          !part.text.isNullOrBlank()
-        }
+    content
+      .filter { part ->
+        when (part.type) {
+          "text" -> {
+            !part.text.isNullOrBlank()
+          }
 
-        "thinking" -> {
-          !part.text.isNullOrBlank()
-        }
+          "thinking" -> {
+            !part.text.isNullOrBlank()
+          }
 
-        "image" -> {
-          val visible = visibleImageCount < 4
-          visibleImageCount += 1
-          visible
-        }
+          "image" -> {
+            val visible = visibleImageCount < 4
+            visibleImageCount += 1
+            visible
+          }
 
-        "canvas" -> {
-          normalizedRole == "assistant" && part.widget != null
-        }
+          "canvas" -> {
+            normalizedRole == "assistant" && part.widget != null
+          }
 
-        else -> {
-          part.type == "file" || part.isAudioAttachment() || part.isVideoAttachment()
+          else -> {
+            part.type == "file" || part.isAudioAttachment() || part.isVideoAttachment()
+          }
         }
       }
-    }
-    // Reasoning always renders above the answer text, even when the gateway
-    // persisted the blocks in the opposite order. sortedBy is stable, so the
-    // relative order of same-type parts is preserved.
-    .sortedBy { part -> if (part.type == "thinking") 0 else 1 }
+      // Reasoning always renders above the answer text, even when the gateway
+      // persisted the blocks in the opposite order. sortedBy is stable, so the
+      // relative order of same-type parts is preserved.
+      .sortedBy { part -> if (part.type == "thinking") 0 else 1 }
   val omittedImageCount = (visibleImageCount - 4).coerceAtLeast(0)
   val quoted =
     if (isUser) {
@@ -3143,6 +3108,7 @@ internal fun ChatBubble(
   val textSelectionActive = textSelection?.activeMessageId == messageId
   val anyTextSelection = textSelection?.active == true
   val messageText = chatMessagePlainText(renderedContent)
+
   fun currentQuoteText(): String =
     chatMessageDisplayText(renderedContent)
       .ifBlank { messageText }
@@ -3200,160 +3166,161 @@ internal fun ChatBubble(
         listenActive = messageSpeech?.isActive == true,
         onToggleListen = toggleListen,
       ) {
-      // A message that carries only reasoning has no reply of its own; the
-      // timestamp belongs to the final answer message, so skip it here to
-      // avoid one clock per chain segment.
-      val thinkingOnly = displayableContent.all { it.type == "thinking" }
-      val timestampText = timestampMs?.takeIf { !thinkingOnly }?.let {
-        val durationLabel = workedDurationLabel(workDurationMs)
-        if (durationLabel != null) "$durationLabel · ${formatChatTimestamp(it)}" else formatChatTimestamp(it)
-      }
-      Column(horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
-      Surface(
-        // A user bubble hugs its text and only wraps when it reaches the width
-        // cap imposed by the action host above; assistant content stays full width.
-        modifier = if (isUser) Modifier else Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (isUser) CHAT_BUBBLE_CORNER_RADIUS_DP.dp else 0.dp),
-        color = if (isUser) ClawTheme.colors.userMessageSurface else Color.Transparent,
-        contentColor = ClawTheme.colors.text,
-        border = null,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-      ) {
-        Column(
-          modifier =
-            if (isUser) {
-              Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            } else {
-              Modifier.padding(vertical = 4.dp)
-            },
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          quoted?.let { quote ->
-            ChatQuotedMessageLink(
-              onClick = onQuoteLinkClick?.let { click -> { click(quote.quote) } },
-            )
+        // A message that carries only reasoning has no reply of its own; the
+        // timestamp belongs to the final answer message, so skip it here to
+        // avoid one clock per chain segment.
+        val thinkingOnly = displayableContent.all { it.type == "thinking" }
+        val timestampText =
+          timestampMs?.takeIf { !thinkingOnly }?.let {
+            val durationLabel = workedDurationLabel(workDurationMs)
+            if (durationLabel != null) "$durationLabel · ${formatChatTimestamp(it)}" else formatChatTimestamp(it)
           }
-          val bubbleBody: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              caption?.let {
-                Text(
-                  text = it,
-                  style = ClawTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
-                  color = ClawTheme.colors.textMuted,
+        Column(horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+          Surface(
+            // A user bubble hugs its text and only wraps when it reaches the width
+            // cap imposed by the action host above; assistant content stays full width.
+            modifier = if (isUser) Modifier else Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(if (isUser) CHAT_BUBBLE_CORNER_RADIUS_DP.dp else 0.dp),
+            color = if (isUser) ClawTheme.colors.userMessageSurface else Color.Transparent,
+            contentColor = ClawTheme.colors.text,
+            border = null,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+          ) {
+            Column(
+              modifier =
+                if (isUser) {
+                  Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                } else {
+                  Modifier.padding(vertical = 4.dp)
+                },
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              quoted?.let { quote ->
+                ChatQuotedMessageLink(
+                  onClick = onQuoteLinkClick?.let { click -> { click(quote.quote) } },
                 )
               }
-              if (collapsibleUserText && messageText.isNotBlank()) {
-                ChatUserMessageText(
-                  textParts = renderedContent.mapNotNull { it.text },
-                  plainText = messageText,
-                  expanded = userMessageExpanded || textSelectionActive,
-                  onExpandedChange = { userMessageExpanded = it },
-                )
-              }
-              renderedContent.forEach { part ->
-                when {
-                  part.type == "thinking" -> {
-                    ChatThinkingBlock(
-                      text = part.text.orEmpty(),
-                      streaming = false,
-                      onClick = { onShowThinking(part.text.orEmpty()) },
+              val bubbleBody: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  caption?.let {
+                    Text(
+                      text = it,
+                      style = ClawTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
+                      color = ClawTheme.colors.textMuted,
                     )
                   }
-
-                  part.type == "text" && !collapsibleUserText -> {
-                    ChatText(
-                      text = part.text.orEmpty(),
-                      textColor = ClawTheme.colors.text,
-                      isStreaming = live,
-                      centered = isUser,
-                      blockRevealKey = blockRevealKey,
-                      blockRevealAnimate = blockRevealAnimate,
+                  if (collapsibleUserText && messageText.isNotBlank()) {
+                    ChatUserMessageText(
+                      textParts = renderedContent.mapNotNull { it.text },
+                      plainText = messageText,
+                      expanded = userMessageExpanded || textSelectionActive,
+                      onExpandedChange = { userMessageExpanded = it },
                     )
                   }
+                  renderedContent.forEach { part ->
+                    when {
+                      part.type == "thinking" -> {
+                        ChatThinkingBlock(
+                          text = part.text.orEmpty(),
+                          streaming = false,
+                          onClick = { onShowThinking(part.text.orEmpty()) },
+                        )
+                      }
 
-                  part.type == "text" -> {}
+                      part.type == "text" && !collapsibleUserText -> {
+                        ChatText(
+                          text = part.text.orEmpty(),
+                          textColor = ClawTheme.colors.text,
+                          isStreaming = live,
+                          centered = isUser,
+                          blockRevealKey = blockRevealKey,
+                          blockRevealAnimate = blockRevealAnimate,
+                        )
+                      }
 
-                  part.isAudioAttachment() && part.hasPlayableMediaArtifact() -> {
-                    ChatAudioPlayerCard(
-                      content = part,
-                      playbackBlocked = inlineMediaPlaybackBlocked,
-                      loadMedia = loadMediaArtifact,
+                      part.type == "text" -> {}
+
+                      part.isAudioAttachment() && part.hasPlayableMediaArtifact() -> {
+                        ChatAudioPlayerCard(
+                          content = part,
+                          playbackBlocked = inlineMediaPlaybackBlocked,
+                          loadMedia = loadMediaArtifact,
+                        )
+                      }
+
+                      part.isVideoAttachment() && part.hasPlayableMediaArtifact() -> {
+                        ChatVideoPlayerCard(
+                          content = part,
+                          playbackBlocked = inlineMediaPlaybackBlocked,
+                          loadMedia = loadMediaArtifact,
+                        )
+                      }
+
+                      part.isAudioAttachment() || part.isVideoAttachment() -> {
+                        ChatMediaAttachmentLabel(content = part)
+                      }
+
+                      part.isImageAttachment() && !part.base64.isNullOrBlank() -> {
+                        ChatBase64Image(base64 = part.base64, mimeType = part.mimeType)
+                      }
+
+                      part.isImageAttachment() && !part.artifactId.isNullOrBlank() -> {
+                        ChatManagedImage(
+                          artifactId = part.artifactId,
+                          label = part.alt?.takeIf(String::isNotBlank) ?: part.fileName ?: nativeString("Image"),
+                          resolverReady = inlineWidgetResolverReady,
+                          loadImage = loadImageArtifact,
+                        )
+                      }
+
+                      part.type == "canvas" && normalizedRole == "assistant" -> {
+                        ChatInlineWidget(
+                          preview = checkNotNull(part.widget),
+                          resolverReady = inlineWidgetResolverReady,
+                          resolveResource = resolveInlineWidgetResource,
+                        )
+                      }
+
+                      else -> {
+                        Text(text = part.fileName ?: nativeString("Attachment"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
+                      }
+                    }
+                  }
+                  if (omittedImageCount > 0) {
+                    Text(
+                      text = nativeString("Additional images hidden: \${omittedImageCount}", omittedImageCount),
+                      style = ClawTheme.type.caption,
+                      color = ClawTheme.colors.textMuted,
                     )
                   }
-
-                  part.isVideoAttachment() && part.hasPlayableMediaArtifact() -> {
-                    ChatVideoPlayerCard(
-                      content = part,
-                      playbackBlocked = inlineMediaPlaybackBlocked,
-                      loadMedia = loadMediaArtifact,
+                  if (messageId != null) {
+                    ChatMessageLinkPreview(messageId = messageId, role = normalizedRole, content = renderedContent)
+                  }
+                  disclosure()
+                  messageSpeech?.let { speech ->
+                    FullChatSpeechIndicator(
+                      phase = speech.phase,
+                      onToggle = { onToggleListen(checkNotNull(messageId), messageText) },
                     )
-                  }
-
-                  part.isAudioAttachment() || part.isVideoAttachment() -> {
-                    ChatMediaAttachmentLabel(content = part)
-                  }
-
-                  part.isImageAttachment() && !part.base64.isNullOrBlank() -> {
-                    ChatBase64Image(base64 = part.base64, mimeType = part.mimeType)
-                  }
-
-                  part.isImageAttachment() && !part.artifactId.isNullOrBlank() -> {
-                    ChatManagedImage(
-                      artifactId = part.artifactId,
-                      label = part.alt?.takeIf(String::isNotBlank) ?: part.fileName ?: nativeString("Image"),
-                      resolverReady = inlineWidgetResolverReady,
-                      loadImage = loadImageArtifact,
-                    )
-                  }
-
-                  part.type == "canvas" && normalizedRole == "assistant" -> {
-                    ChatInlineWidget(
-                      preview = checkNotNull(part.widget),
-                      resolverReady = inlineWidgetResolverReady,
-                      resolveResource = resolveInlineWidgetResource,
-                    )
-                  }
-
-                  else -> {
-                    Text(text = part.fileName ?: nativeString("Attachment"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
                   }
                 }
               }
-              if (omittedImageCount > 0) {
-                Text(
-                  text = nativeString("Additional images hidden: \${omittedImageCount}", omittedImageCount),
-                  style = ClawTheme.type.caption,
-                  color = ClawTheme.colors.textMuted,
-                )
-              }
-              if (messageId != null) {
-                ChatMessageLinkPreview(messageId = messageId, role = normalizedRole, content = renderedContent)
-              }
-              disclosure()
-              messageSpeech?.let { speech ->
-                FullChatSpeechIndicator(
-                  phase = speech.phase,
-                  onToggle = { onToggleListen(checkNotNull(messageId), messageText) },
-                )
+              CompositionLocalProvider(LocalChatMarkdownNativeSelection provides false) {
+                bubbleBody()
               }
             }
           }
-          CompositionLocalProvider(LocalChatMarkdownNativeSelection provides false) {
-            bubbleBody()
+          timestampText?.let { text ->
+            Text(
+              text = text,
+              style = ClawTheme.type.caption.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal),
+              color = ClawTheme.colors.textSubtle.copy(alpha = 0.7f),
+              modifier = Modifier.padding(top = 3.dp, end = if (isUser) 4.dp else 0.dp, start = if (isUser) 0.dp else 4.dp),
+            )
           }
         }
       }
-      timestampText?.let { text ->
-        Text(
-          text = text,
-          style = ClawTheme.type.caption.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal),
-          color = ClawTheme.colors.textSubtle.copy(alpha = 0.7f),
-          modifier = Modifier.padding(top = 3.dp, end = if (isUser) 4.dp else 0.dp, start = if (isUser) 0.dp else 4.dp),
-        )
-      }
-      }
-    }
     }
   }
 }
@@ -3368,7 +3335,9 @@ private fun ChatTimelineItem.isChatChainRow(): Boolean =
     is ChatTimelineItem.CompletedTools,
     is ChatTimelineItem.CollapsedSteps,
     is ChatTimelineItem.StreamingAssistant,
-    -> true
+    -> {
+      true
+    }
 
     is ChatTimelineItem.Message -> {
       if (!message.role.trim().equals("assistant", ignoreCase = true)) {
@@ -3379,7 +3348,9 @@ private fun ChatTimelineItem.isChatChainRow(): Boolean =
       }
     }
 
-    else -> false
+    else -> {
+      false
+    }
   }
 
 /**
@@ -3393,12 +3364,15 @@ private fun chatTimelineRowSpacing(
 ): Dp =
   when {
     above == null -> 0.dp
+
     // A new user prompt opens a turn: give it clear separation from the reply
     // that precedes it, even when that reply ended in a chain row.
     below.isUserMessageRow() -> 28.dp
+
     // Chain rows already carry 3.dp of their own vertical padding, so 0 here
     // leaves a ~6-7.dp gap - the same rhythm as the 4.dp between text lines.
     above.isChatChainRow() || below.isChatChainRow() -> 0.dp
+
     else -> 12.dp
   }
 
@@ -3551,51 +3525,188 @@ private fun thinkingToolDetail(item: ChatTimelineItem.Thinking): ToolActivityDet
     iconOverride = Icons.Outlined.Lightbulb,
   )
 
+/** One process row; the process viewport budgets space in these units. */
+private val ChatProcessRowHeight = 26.dp
+
+/** The tappable title strip. Content starts below it, so it never sits under the text. */
+private val ChatProcessTitleHeight = 26.dp
+
+/** Soft lead-in above the title so the block does not start on a hard line. */
+private val ChatProcessTopInset = 8.dp
+
 /**
- * A folded run of finished chain rows. The summary row always stays put while
- * the steps unfold downward out of it and fold back upward, so a long turn
- * stops eating the screen without hiding what the agent actually did.
+ * Rows the live ramp can grow over once they have scrolled under the title
+ * strip. At rest the ramp is just the title zone, so the first step is never
+ * born inside the blur.
+ */
+private const val ChatProcessBlurRows = 3.5f
+
+/**
+ * The process header is taller and blurs harder than the chat bar: its source
+ * is a dense stack of small rows, which needs a wider wash to read as a fade
+ * instead of a dark strip.
+ */
+private val ChatProcessBlurRadius = 20.dp
+
+/** A finished run only blurs during its own scroll, over the title strip. */
+private val ChatProcessTitleBlurRadius = 16.dp
+
+private fun chatProcessScrollSpec() =
+  tween<Float>(
+    durationMillis = 260,
+    easing = CubicBezierEasing(0.22f, 0f, 0f, 1f),
+  )
+
+/**
+ * A folded run of chain rows. Live and finished runs share one viewport: the
+ * title strip sits above the rows, the rows scroll underneath it through the
+ * same progressive backdrop blur as the chat bar, and the expanded height is
+ * bounded to N + 2.5 rows (title + 1.5 blur rows + N content rows) so the block
+ * can never grow over the conversation.
  */
 @Composable
 private fun CollapsedStepsBlock(
   steps: List<ChatTimelineItem>,
   expanded: Boolean,
+  live: Boolean,
   onToggleExpanded: () -> Unit,
   onToolDetail: (ToolActivityDetail) -> Unit,
+  visibleLimit: Int?,
+  previewRows: Int,
+  modifier: Modifier = Modifier,
+) {
+  val thinkingCount = steps.count { it is ChatTimelineItem.Thinking && it.text.isNotBlank() }
+  val toolCount =
+    steps.sumOf { step ->
+      when (step) {
+        is ChatTimelineItem.CompletedTools -> step.tools.size
+        is ChatTimelineItem.PendingTools -> step.toolCalls.size
+        else -> 0
+      }
+    }
+  ProcessStepsViewport(
+    steps = steps,
+    visibleRows = if (live) (visibleLimit ?: previewRows) else previewRows,
+    expanded = expanded,
+    live = live,
+    followLatest = live,
+    thinkingCount = thinkingCount,
+    toolCount = toolCount,
+    onToggleExpanded = onToggleExpanded,
+    onToolDetail = onToolDetail,
+    modifier = modifier,
+  )
+}
+
+/**
+ * Live may grow into the tall ramp as rows scroll under the strip; a finished
+ * run only blurs over the title strip.
+ */
+private fun processBlurRampHeight(live: Boolean): Dp =
+  if (live) {
+    ChatProcessTopInset + ChatProcessRowHeight * ChatProcessBlurRows
+  } else {
+    ChatProcessTopInset + ChatProcessTitleHeight
+  }
+
+/** Where the first step starts: below the inset and the title strip. */
+private val chatProcessContentStart: Dp = ChatProcessTopInset + ChatProcessTitleHeight
+
+/** Collapsed header height; the inset is part of the strip, not clipped away. */
+private val chatProcessCollapsedHeight = chatProcessContentStart
+
+/**
+ * Summary header. The strip itself is one row tall so the title never sits on
+ * top of the first step; the remaining height is the blur ramp above the rows.
+ */
+@Composable
+private fun ChatProcessSummaryRow(
+  thinkingCount: Int,
+  toolCount: Int,
+  stepCount: Int,
+  expanded: Boolean,
+  live: Boolean,
+  onToggleExpanded: () -> Unit,
+  height: Dp,
+  modifier: Modifier = Modifier,
 ) {
   val colors = ClawTheme.colors
-  val sizeSpec = tween<IntSize>(CHAIN_REVEAL_MS, easing = FastOutSlowInEasing)
-  val fadeSpec = tween<Float>(CHAIN_REVEAL_MS, easing = FastOutSlowInEasing)
-  Column(modifier = Modifier.fillMaxWidth()) {
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .height(height),
+  ) {
+    // The blur alone reads as a hard band against the transcript above. A
+    // canvas-coloured vertical wash softens it into the page: strongest at the
+    // top, gone by the foot of the ramp. It sits under the title text, so the
+    // label stays sharp.
+    Box(
+      modifier =
+        Modifier
+          .matchParentSize()
+          .background(
+            Brush.verticalGradient(
+              0f to colors.canvas.copy(alpha = 0.92f),
+              0.55f to colors.canvas.copy(alpha = 0.55f),
+              1f to Color.Transparent,
+            ),
+          ),
+    )
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
       Surface(
         onClick = onToggleExpanded,
         modifier =
           Modifier
+            .align(Alignment.TopStart)
             .fillMaxWidth()
+            .padding(top = ChatProcessTopInset)
+            .height(ChatProcessTitleHeight)
             .semantics(mergeDescendants = true) { role = Role.Button },
         shape = RoundedCornerShape(4.dp),
         color = Color.Transparent,
         contentColor = colors.textMuted,
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+          modifier = Modifier.fillMaxSize().padding(vertical = 3.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          LucideStepsIcon(
-            modifier = Modifier.size(20.dp),
+          ChatProcessGlyph(
+            live = live,
             tint = colors.textMuted,
+            modifier = Modifier.size(20.dp),
           )
-          Text(
-            text = "多个步骤",
-            style = ClawTheme.type.caption,
-            color = colors.textMuted,
-            maxLines = 1,
+          Row(
             modifier = Modifier.weight(1f, fill = false),
-          )
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            // A zero count is not information: it reads like a broken counter.
+            // The segment only exists once that kind of step actually appears,
+            // and a newly appearing segment blurs in instead of popping.
+            if (thinkingCount > 0) {
+              key("process-thinking-count") {
+                ProcessSummarySegment("思考了${thinkingCount}次", animate = live)
+              }
+            }
+            if (thinkingCount > 0 && toolCount > 0) {
+              key("process-count-gap") {
+                ProcessSummarySegment("，", animate = false)
+              }
+            }
+            if (toolCount > 0) {
+              key("process-tool-count") {
+                ProcessSummarySegment("调用了${toolCount}次工具", animate = live)
+              }
+            }
+            if (thinkingCount == 0 && toolCount == 0) {
+              key("process-step-count") {
+                ProcessSummarySegment("过程 ${stepCount} 步", animate = false)
+              }
+            }
+          }
           Text(
-            text = steps.size.toString(),
+            text = stepCount.toString(),
             style = ClawTheme.type.captionSmall,
             color = colors.textSubtle,
           )
@@ -3608,51 +3719,313 @@ private fun CollapsedStepsBlock(
         }
       }
     }
-    AnimatedVisibility(
-      visible = expanded,
-      enter = expandVertically(animationSpec = sizeSpec, expandFrom = Alignment.Top) + fadeIn(animationSpec = fadeSpec),
-      exit = shrinkVertically(animationSpec = sizeSpec, shrinkTowards = Alignment.Top) + fadeOut(animationSpec = fadeSpec),
-    ) {
-      val guideColor = colors.border
-      Column(
+  }
+}
+
+/** One count phrase in the summary; a live run blurs it in the first time. */
+@Composable
+private fun ProcessSummarySegment(
+  text: String,
+  animate: Boolean,
+) {
+  val color = ClawTheme.colors.textMuted
+  if (!animate) {
+    Text(text = text, style = ClawTheme.type.caption, color = color, maxLines = 1)
+    return
+  }
+  var revealed by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) { revealed = true }
+  val reveal by animateFloatAsState(
+    targetValue = if (revealed) 1f else 0f,
+    animationSpec = tween(CHAIN_REVEAL_MS, easing = FastOutSlowInEasing),
+    label = "processSummaryReveal",
+  )
+  Text(
+    text = text,
+    style = ClawTheme.type.caption,
+    color = color,
+    maxLines = 1,
+    modifier =
+      Modifier
+        .graphicsLayer { alpha = reveal }
+        .blur(((1f - reveal) * 6f).dp),
+  )
+}
+
+/**
+ * Header glyph for the process group: a 4x4 matrix of rounded cells. A live run
+ * sweeps the preview's diagonal wave; a settled run freezes into the preview's
+ * sparse diagonal band.
+ */
+@Composable
+private fun ChatProcessGlyph(
+  live: Boolean,
+  tint: Color,
+  modifier: Modifier = Modifier,
+) {
+  val transition = rememberInfiniteTransition(label = "processGlyph")
+  val phase =
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(1800, easing = LinearEasing),
+          repeatMode = RepeatMode.Restart,
+        ),
+      label = "processGlyphPhase",
+    )
+  val liveAmount =
+    animateFloatAsState(
+      targetValue = if (live) 1f else 0f,
+      animationSpec = tween(240, easing = FastOutSlowInEasing),
+      label = "processGlyphLive",
+    )
+  Canvas(modifier = modifier) {
+    val side = 4
+    val scale = size.minDimension / 4f
+    val cell = 0.78f * scale
+    val gap = 0.22f * scale
+    val total = side * cell + (side - 1) * gap
+    val startX = (size.width - total) / 2f
+    val startY = (size.height - total) / 2f
+    val amount = liveAmount.value
+    val motion = if (amount > 0f) phase.value else 0f
+    for (y in 0 until side) {
+      for (x in 0 until side) {
+        val staticAlpha = if ((x + y) % 3 == 0) 0.38f else 0.07f
+        val alpha =
+          if (amount <= 0f) {
+            staticAlpha
+          } else {
+            val local = (motion + (x + y) * 0.061111f) % 1f
+            val liveAlpha =
+              when {
+                local < 0.35f -> 0.07f + 0.88f * (local / 0.35f)
+                local < 0.55f -> 0.95f
+                local < 0.85f -> 0.95f - 0.88f * ((local - 0.55f) / 0.30f)
+                else -> 0.07f
+              }
+            if (amount >= 1f) liveAlpha else liveAlpha * amount + staticAlpha * (1f - amount)
+          }
+        drawRoundRect(
+          color = tint.copy(alpha = alpha),
+          topLeft = Offset(startX + x * (cell + gap), startY + y * (cell + gap)),
+          size = Size(cell, cell),
+          cornerRadius = CornerRadius(cell * 0.23f),
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Shared process viewport for live and finished runs. The title strip occupies
+ * the top row, the rows start below it (so the title never overlaps the first
+ * step) and scroll underneath a progressive-blur ramp. The height is a maximum:
+ * a short run wraps its rows, a long run stops at N rows and scrolls.
+ *
+ * Live grows the ramp with the rows it has already pushed under the strip, so
+ * rows fade as they scroll away and the newest steps stay sharp. A finished run
+ * only blurs during its own scroll, so its ramp is just the title strip —
+ * anything taller would either bury the first step or leave a blank slab under
+ * the rows.
+ *
+ * Live runs ease the list up on new steps; a drag pauses following and one idle
+ * second resumes it. Finished runs start at the top and stay where the reader
+ * leaves them.
+ */
+@Composable
+private fun ProcessStepsViewport(
+  steps: List<ChatTimelineItem>,
+  visibleRows: Int,
+  expanded: Boolean,
+  live: Boolean,
+  followLatest: Boolean,
+  thinkingCount: Int,
+  toolCount: Int,
+  onToggleExpanded: () -> Unit,
+  onToolDetail: (ToolActivityDetail) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val rowHeight = ChatProcessRowHeight
+  val maxRampHeight = processBlurRampHeight(live)
+  val expandedHeight =
+    ChatProcessTitleHeight + (maxRampHeight - ChatProcessTitleHeight) + rowHeight * visibleRows
+  val targetHeight = if (expanded) expandedHeight else chatProcessCollapsedHeight
+  val animatedHeight by animateDpAsState(
+    targetValue = targetHeight,
+    animationSpec = tween(CHAIN_REVEAL_MS, easing = FastOutSlowInEasing),
+    label = "chatProcessHeight",
+  )
+  // The blur ramp only exists while the body is open or still collapsing. Once
+  // the block is down to the title strip there is nothing underneath to blur.
+  val showContent = animatedHeight > chatProcessCollapsedHeight
+  val blurRadius = if (live) ChatProcessBlurRadius else ChatProcessTitleBlurRadius
+  val scrollState = rememberScrollState()
+  // Live: the ramp only covers rows the run has already pushed under the title
+  // strip, so at rest the first step sits fully below it and stays readable. A
+  // fixed 3.5-row ramp buried the whole block whenever a run had a step or two.
+  // Quantized to 8dp so scrolling does not recompose the row column per frame.
+  val rampBucketPx = with(LocalDensity.current) { 8.dp.toPx() }
+  val scrolledRamp by
+    remember(scrollState, rampBucketPx) {
+      derivedStateOf {
+        val buckets = (scrollState.value / rampBucketPx).toInt()
+        (buckets * 8).dp
+      }
+    }
+  val rampHeight =
+    if (live) {
+      val rampExtra = (maxRampHeight - chatProcessContentStart).coerceAtLeast(0.dp)
+      chatProcessContentStart + minOf(scrolledRamp, rampExtra)
+    } else {
+      maxRampHeight
+    }
+  val headerHeight =
+    if (showContent) minOf(animatedHeight, rampHeight) else chatProcessCollapsedHeight
+  var following by remember { mutableStateOf(true) }
+  var autoScrolling by remember { mutableStateOf(false) }
+
+  LaunchedEffect(expanded, scrollState.isScrollInProgress) {
+    if (!followLatest || !expanded) return@LaunchedEffect
+    if (scrollState.isScrollInProgress && !autoScrolling) following = false
+  }
+  LaunchedEffect(expanded, steps.size, scrollState.maxValue, following) {
+    if (!followLatest || !expanded || !following) return@LaunchedEffect
+    val max = scrollState.maxValue
+    if (max <= 0) return@LaunchedEffect
+    autoScrolling = true
+    try {
+      scrollState.animateScrollTo(max, chatProcessScrollSpec())
+    } finally {
+      autoScrolling = false
+    }
+  }
+  LaunchedEffect(expanded, scrollState.isScrollInProgress, following) {
+    if (!followLatest || !expanded || following || scrollState.isScrollInProgress) return@LaunchedEffect
+    delay(1000)
+    if (!scrollState.isScrollInProgress) following = true
+  }
+
+  val processBackdrop = rememberClawBackdrop()
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        // A maximum, not a fixed height: a short run wraps its rows instead of
+        // leaving a blank slab under them. Long runs still stop at N rows.
+        .heightIn(max = animatedHeight)
+        .clipToBounds(),
+  ) {
+    if (showContent) {
+      // The captured layer must be opaque, exactly like the chat pane and the
+      // settings pages. `LayerBackdrop` records whatever is inside this node;
+      // with no canvas fill the capture is transparent, and the blur shader's
+      // premultiplied samples collapse the dark row text into a black smear.
+      Box(
         modifier =
           Modifier
-            .padding(start = 7.dp)
-            .drawBehind {
-              drawLine(
-                color = guideColor,
-                start = Offset(0f, 0f),
-                end = Offset(0f, size.height),
-                strokeWidth = 1.dp.toPx(),
-              )
-            }.padding(start = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .fillMaxWidth()
+            .layerBackdrop(processBackdrop)
+            .background(ClawTheme.colors.canvas),
       ) {
-        steps.forEach { step ->
-          when (step) {
-            is ChatTimelineItem.Thinking ->
-              ChatThinkingBlock(
-                text = step.text,
-                streaming = step.streaming,
-                onClick = { onToolDetail(thinkingToolDetail(step)) },
-              )
-
-            is ChatTimelineItem.CompletedTools ->
-              CompletedToolActivity(
-                tools = step.tools,
-                stableKey = step.key,
-                runningIds = step.runningIds,
-                onToolDetail = onToolDetail,
-              )
-
-            is ChatTimelineItem.PendingTools -> ToolBubble(toolCalls = step.toolCalls, onToolClick = onToolDetail)
-
-            is ChatTimelineItem.SubagentActivity ->
-              SubagentActivityRows(activities = step.activities, moreWorkingCount = step.moreWorkingCount)
-
-            else -> Unit
-          }
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              // No stretch overscroll inside the block: at the bound the gesture
+              // must chain straight to the transcript. With the platform stretch
+              // on both scrollers, the nested block kept rubber-banding a few
+              // frames per delta while the transcript also stretched, which read
+              // as the whole transcript shaking under the finger.
+              .verticalScroll(scrollState, overscrollEffect = null),
+        ) {
+          // The inset + title strip sit above the first step; rows run into the
+          // rest of the ramp, so the first step never sits under the title and
+          // the fade still has real content to soften.
+          Box(Modifier.fillMaxWidth().height(chatProcessContentStart))
+          ProcessStepsColumn(steps = steps, onToolDetail = onToolDetail)
         }
+      }
+      ChatProcessSummaryRow(
+        thinkingCount = thinkingCount,
+        toolCount = toolCount,
+        stepCount = steps.size,
+        expanded = expanded,
+        live = live,
+        onToggleExpanded = onToggleExpanded,
+        height = headerHeight,
+        modifier =
+          Modifier
+            .align(Alignment.TopStart)
+            .clawBackdropTopBar(processBackdrop, maxBlurRadius = blurRadius),
+      )
+    } else {
+      ChatProcessSummaryRow(
+        thinkingCount = thinkingCount,
+        toolCount = toolCount,
+        stepCount = steps.size,
+        expanded = expanded,
+        live = live,
+        onToggleExpanded = onToggleExpanded,
+        height = headerHeight,
+        modifier = Modifier.align(Alignment.TopStart),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ProcessStepsColumn(
+  steps: List<ChatTimelineItem>,
+  onToolDetail: (ToolActivityDetail) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val guideColor = ClawTheme.colors.border
+  Column(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(start = 7.dp)
+        .drawBehind {
+          drawLine(
+            color = guideColor,
+            start = Offset(0f, 0f),
+            end = Offset(0f, size.height),
+            strokeWidth = 1.dp.toPx(),
+          )
+        }.padding(start = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    steps.forEach { step ->
+      when (step) {
+        is ChatTimelineItem.Thinking -> {
+          ChatThinkingBlock(
+            text = step.text,
+            streaming = step.streaming,
+            onClick = { onToolDetail(thinkingToolDetail(step)) },
+          )
+        }
+
+        is ChatTimelineItem.CompletedTools -> {
+          CompletedToolActivity(
+            tools = step.tools,
+            stableKey = step.key,
+            runningIds = step.runningIds,
+            onToolDetail = onToolDetail,
+          )
+        }
+
+        is ChatTimelineItem.PendingTools -> {
+          ToolBubble(toolCalls = step.toolCalls, onToolClick = onToolDetail)
+        }
+
+        is ChatTimelineItem.SubagentActivity -> {
+          SubagentActivityRows(activities = step.activities, moreWorkingCount = step.moreWorkingCount)
+        }
+
+        else -> {}
       }
     }
   }
@@ -3717,101 +4090,101 @@ private fun CompletedToolActivity(
   Column(
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-  // Same tight-row treatment as ToolActivityRow: no Material 48dp stamp.
-  CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-    Surface(
-      onClick = {
-        expanded = !expanded
-        if (!expanded) showAll = false
-      },
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .semantics(mergeDescendants = true) {
-            role = Role.Button
-            stateDescription = state
-          },
-      shape = RoundedCornerShape(4.dp),
-      color = Color.Transparent,
-      contentColor = ClawTheme.colors.textMuted,
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        LucideStepsIcon(
-          modifier = Modifier.size(20.dp),
-          tint = ClawTheme.colors.textMuted,
-        )
-        Text(
-          text = summary,
-          modifier = Modifier.weight(1f, fill = false),
-          style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
-          color = ClawTheme.colors.textMuted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-          imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-          contentDescription = null,
-          modifier = Modifier.size(16.dp),
-          tint = ClawTheme.colors.textMuted,
-        )
-      }
-    }
-    if (expanded) {
-      val guideColor = ClawTheme.colors.border
-      Column(
+    // Same tight-row treatment as ToolActivityRow: no Material 48dp stamp.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+      Surface(
+        onClick = {
+          expanded = !expanded
+          if (!expanded) showAll = false
+        },
         modifier =
           Modifier
-            .padding(start = 7.dp)
-            .drawBehind {
-              drawLine(
-                color = guideColor,
-                start = Offset(0f, 0f),
-                end = Offset(0f, size.height),
-                strokeWidth = 1.dp.toPx(),
-              )
-            }.padding(start = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+              role = Role.Button
+              stateDescription = state
+            },
+        shape = RoundedCornerShape(4.dp),
+        color = Color.Transparent,
+        contentColor = ClawTheme.colors.textMuted,
       ) {
-        (if (showAll) tools else tools.take(COMPLETED_TOOL_DETAIL_LIMIT)).forEachIndexed { index, tool ->
-          val detail =
-            completedToolDetail(
-              tool.copy(toolCallId = tool.toolCallId ?: "$index:${tool.name}:${tool.detail.orEmpty().hashCode()}")
-            )
-          ToolActivityRow(detail = detail, onClick = { onToolDetail(detail) })
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          LucideStepsIcon(
+            modifier = Modifier.size(20.dp),
+            tint = ClawTheme.colors.textMuted,
+          )
+          Text(
+            text = summary,
+            modifier = Modifier.weight(1f, fill = false),
+            style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Normal),
+            color = ClawTheme.colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Icon(
+            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = ClawTheme.colors.textMuted,
+          )
         }
-        if (!showAll && tools.size > COMPLETED_TOOL_DETAIL_LIMIT) {
-          Surface(
-            onClick = { showAll = true },
-            modifier = Modifier.fillMaxWidth().semantics { role = Role.Button },
-            shape = RoundedCornerShape(4.dp),
-            color = Color.Transparent,
-            contentColor = ClawTheme.colors.textMuted,
-          ) {
-            Row(
-              modifier = Modifier.heightIn(min = ClawTheme.spacing.touchTarget).padding(vertical = 12.dp),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
+      }
+      if (expanded) {
+        val guideColor = ClawTheme.colors.border
+        Column(
+          modifier =
+            Modifier
+              .padding(start = 7.dp)
+              .drawBehind {
+                drawLine(
+                  color = guideColor,
+                  start = Offset(0f, 0f),
+                  end = Offset(0f, size.height),
+                  strokeWidth = 1.dp.toPx(),
+                )
+              }.padding(start = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          (if (showAll) tools else tools.take(COMPLETED_TOOL_DETAIL_LIMIT)).forEachIndexed { index, tool ->
+            val detail =
+              completedToolDetail(
+                tool.copy(toolCallId = tool.toolCallId ?: "$index:${tool.name}:${tool.detail.orEmpty().hashCode()}"),
+              )
+            ToolActivityRow(detail = detail, onClick = { onToolDetail(detail) })
+          }
+          if (!showAll && tools.size > COMPLETED_TOOL_DETAIL_LIMIT) {
+            Surface(
+              onClick = { showAll = true },
+              modifier = Modifier.fillMaxWidth().semantics { role = Role.Button },
+              shape = RoundedCornerShape(4.dp),
+              color = Color.Transparent,
+              contentColor = ClawTheme.colors.textMuted,
             ) {
-              Text(
-                text = nativeString("Show all \${count} tools", tools.size),
-                modifier = Modifier.weight(1f, fill = false),
-                style = ClawTheme.type.caption,
-              )
-              Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
+              Row(
+                modifier = Modifier.heightIn(min = ClawTheme.spacing.touchTarget).padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = nativeString("Show all \${count} tools", tools.size),
+                  modifier = Modifier.weight(1f, fill = false),
+                  style = ClawTheme.type.caption,
+                )
+                Icon(
+                  imageVector = Icons.Default.KeyboardArrowDown,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
             }
           }
         }
       }
     }
-  }
   }
 }
 
@@ -4391,7 +4764,10 @@ private fun minimumChatLineHeight(style: TextStyle): Int {
 @Composable
 internal fun minimumChatInputHeight(composerStyle: ComposerBarStyle = ComposerBarStyle.Classic): Dp =
   when (composerStyle) {
-    ComposerBarStyle.Simple -> SimpleComposerBarHeight
+    ComposerBarStyle.Simple -> {
+      SimpleComposerBarHeight
+    }
+
     ComposerBarStyle.Classic -> {
       val lineHeight = minimumChatLineHeight(chatDraftStyle())
       with(LocalDensity.current) {
@@ -4450,8 +4826,6 @@ private fun ChatComposer(
   healthOk: Boolean,
   gatewayOffline: Boolean,
   gatewayConnecting: Boolean,
-  showOfflineNotice: Boolean,
-  offlineStatus: String,
   pendingRunCount: Int,
   shareStaging: Boolean,
   sendInFlight: Boolean,
@@ -4486,9 +4860,7 @@ private fun ChatComposer(
   onSelectThinkingLevel: (String) -> Unit,
   onOpenFullScreenEditor: () -> Unit,
   onToggleTalk: () -> Unit,
-  onFixConnection: () -> Unit,
   onOpenProvidersModels: () -> Unit,
-  onCopyDiagnostics: () -> Unit,
   onAbort: () -> Unit,
   onSend: () -> Unit,
   /** Backdrop the attachment menu blurs; the chat screen marks itself as the source. */
@@ -4650,13 +5022,6 @@ private fun ChatComposer(
     if (recordVoiceNoteEnabled && (dictationState as? ChatDictationState.Failure)?.reason == ChatDictationFailure.Unavailable) {
       TextButton(onClick = onStartVoiceNote) { Text(voiceNoteRecordLabel()) }
     }
-    if (showOfflineNotice) {
-      ChatOfflineNotice(
-        status = offlineStatus,
-        onFixConnection = onFixConnection,
-        onCopyDiagnostics = onCopyDiagnostics,
-      )
-    }
     progressCard?.let { card ->
       ProgressCardPill(card, pendingRunCount > 0, Modifier.fillMaxWidth().heightIn(max = availableHeight), attachedProgress && !detailsExpanded)
     }
@@ -4753,54 +5118,54 @@ private fun ChatComposer(
                 modifier = Modifier.fillMaxWidth(),
               )
             } else {
-            ChatInputPill(
-              inputEnabled = !detailsExpanded,
-              gatewayConnecting = gatewayConnecting,
-              onOpenDetails = if (compactHeight) ({ onDetailsExpandedChange(true) }) else null,
-              value = value,
-              onValueChange = onValueChange,
-              onPickImages = onPickImages,
-              onPickAudioOrDocument = onPickAudioOrDocument,
-              onPickVideo = onPickVideo,
-              onCapturePhoto = onCapturePhoto,
-              onStartVoiceNote = onStartVoiceNote,
-              recordVoiceNoteEnabled = recordVoiceNoteEnabled,
-            dictationActive = dictationActive,
-            dictationEnabled = dictationEnabled,
-            onToggleDictation = onToggleDictation,
-            talkActive = talkActive,
-            liveTalkVisible = liveTalkVisible,
-            voiceInputVisible = voiceInputVisible,
-            onToggleTalk = onToggleTalk,
-            runActive = pendingRunCount > 0,
-            sendInFlight = sendInFlight,
-            onAbort = onAbort,
-            hasContent = hasContent,
-            sendEnabled = sendEnabled,
-            onSend = onSend,
-            selectedModelLabel = selectedModelLabel,
-            modelPickerEnabled = modelPickerEnabled,
-            onOpenModelPicker = onOpenModelPicker,
-            modelSections = modelSections,
-            modelFavorites = modelFavorites.toSet(),
-            modelSelectionLocked = modelSelectionLocked,
-            onSelectModel = { ref ->
-              onSelectModel(ref)
-            },
-            onToggleModelFavorite = onToggleModelFavorite,
-            onOpenModelProviders = onOpenModelProviders,
-            thinkingLevel = thinkingLevel,
-            thinkingOptions = thinkingOptions,
-            thinkingSupported = thinkingSupported,
-            thinkingLevelEnabled = thinkingLevelEnabled,
-            fastMode = fastMode,
-            fastModeEnabled = fastModeEnabled,
-            onOpenEffortPicker = onOpenEffortPicker,
-            contextUsage = contextUsage,
-            hazeState = hazeState,
-            modifier = Modifier.fillMaxWidth(),
-            focusRequestId = focusRequestId,
-            )
+              ChatInputPill(
+                inputEnabled = !detailsExpanded,
+                gatewayConnecting = gatewayConnecting,
+                onOpenDetails = if (compactHeight) ({ onDetailsExpandedChange(true) }) else null,
+                value = value,
+                onValueChange = onValueChange,
+                onPickImages = onPickImages,
+                onPickAudioOrDocument = onPickAudioOrDocument,
+                onPickVideo = onPickVideo,
+                onCapturePhoto = onCapturePhoto,
+                onStartVoiceNote = onStartVoiceNote,
+                recordVoiceNoteEnabled = recordVoiceNoteEnabled,
+                dictationActive = dictationActive,
+                dictationEnabled = dictationEnabled,
+                onToggleDictation = onToggleDictation,
+                talkActive = talkActive,
+                liveTalkVisible = liveTalkVisible,
+                voiceInputVisible = voiceInputVisible,
+                onToggleTalk = onToggleTalk,
+                runActive = pendingRunCount > 0,
+                sendInFlight = sendInFlight,
+                onAbort = onAbort,
+                hasContent = hasContent,
+                sendEnabled = sendEnabled,
+                onSend = onSend,
+                selectedModelLabel = selectedModelLabel,
+                modelPickerEnabled = modelPickerEnabled,
+                onOpenModelPicker = onOpenModelPicker,
+                modelSections = modelSections,
+                modelFavorites = modelFavorites.toSet(),
+                modelSelectionLocked = modelSelectionLocked,
+                onSelectModel = { ref ->
+                  onSelectModel(ref)
+                },
+                onToggleModelFavorite = onToggleModelFavorite,
+                onOpenModelProviders = onOpenModelProviders,
+                thinkingLevel = thinkingLevel,
+                thinkingOptions = thinkingOptions,
+                thinkingSupported = thinkingSupported,
+                thinkingLevelEnabled = thinkingLevelEnabled,
+                fastMode = fastMode,
+                fastModeEnabled = fastModeEnabled,
+                onOpenEffortPicker = onOpenEffortPicker,
+                contextUsage = contextUsage,
+                hazeState = hazeState,
+                modifier = Modifier.fillMaxWidth(),
+                focusRequestId = focusRequestId,
+              )
             }
           }
         }
@@ -5140,37 +5505,37 @@ private fun ChatEffortSheet(
       Column(
         modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
       ) {
-      if (thinkingOptions.isNotEmpty()) {
-        ChatEffortSliderControl(
-          options = thinkingOptions,
-          selectedId = selectedId,
-          enabled = thinkingLevelEnabled,
-          onSelect = onSelect,
-        )
-      }
-      if (thinkingOptions.isNotEmpty()) {
-        HorizontalDivider(color = ClawTheme.colors.border, modifier = Modifier.padding(top = 14.dp))
-      }
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Icon(Icons.Default.Bolt, contentDescription = null, tint = ClawTheme.colors.primary, modifier = Modifier.size(20.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(nativeString("Fast mode"), style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium))
-          Text(
-            nativeString("Faster responses, higher usage of limits."),
-            style = ClawTheme.type.caption,
-            color = ClawTheme.colors.textMuted,
+        if (thinkingOptions.isNotEmpty()) {
+          ChatEffortSliderControl(
+            options = thinkingOptions,
+            selectedId = selectedId,
+            enabled = thinkingLevelEnabled,
+            onSelect = onSelect,
           )
         }
-        Switch(
-          checked = fastMode,
-          onCheckedChange = onFastModeChange,
-          enabled = fastModeEnabled,
-          modifier = Modifier.semantics { contentDescription = nativeString("Fast mode") },
-        )
+        if (thinkingOptions.isNotEmpty()) {
+          HorizontalDivider(color = ClawTheme.colors.border, modifier = Modifier.padding(top = 14.dp))
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(Icons.Default.Bolt, contentDescription = null, tint = ClawTheme.colors.primary, modifier = Modifier.size(20.dp))
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(nativeString("Fast mode"), style = ClawTheme.type.body.copy(fontWeight = FontWeight.Medium))
+            Text(
+              nativeString("Faster responses, higher usage of limits."),
+              style = ClawTheme.type.caption,
+              color = ClawTheme.colors.textMuted,
+            )
+          }
+          Switch(
+            checked = fastMode,
+            onCheckedChange = onFastModeChange,
+            enabled = fastModeEnabled,
+            modifier = Modifier.semantics { contentDescription = nativeString("Fast mode") },
+          )
         }
       }
     }
@@ -5317,171 +5682,172 @@ private fun ChatModelPickerSheet(
     ) {
       BoxWithConstraints {
         Box(Modifier.heightIn(max = maxHeight * 0.5f)) {
-        if (showPermissionPicker) {
-          ChatPermissionPicker(
-            selectedMode = permissionMode,
-            canSelectFull = canSelectFullPermission,
-            onBack = { if (admit()) showPermissionPicker = false },
-            onSelect = { mode ->
-              if (onPermissionModeChange(mode)) showPermissionPicker = false
-            },
-          )
-        } else {
-          LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-          ) {
-            item {
-              Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = selectedModelLabel, style = ClawTheme.type.label, color = ClawTheme.colors.text)
-                if (modelSelectionLocked) {
-                  Text(text = nativeString("Model selection is locked for this session."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                }
-                chatContextSummary(contextUsage)?.let { summary ->
-                  val (pressureLabel, contextColor) =
-                    when {
-                      summary.percent >= 90 -> nativeString("Critical") to ClawTheme.colors.danger
-                      summary.percent >= 75 -> nativeString("Warning") to ClawTheme.colors.warning
-                      else -> null to ClawTheme.colors.primary
-                    }
-                  FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                  ) {
-                    Text(text = nativeString("Context window"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                    Text(text = summary.detail, style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold), color = ClawTheme.colors.text)
-                    pressureLabel?.let { Text(text = it, style = ClawTheme.type.caption, color = contextColor) }
+          if (showPermissionPicker) {
+            ChatPermissionPicker(
+              selectedMode = permissionMode,
+              canSelectFull = canSelectFullPermission,
+              onBack = { if (admit()) showPermissionPicker = false },
+              onSelect = { mode ->
+                if (onPermissionModeChange(mode)) showPermissionPicker = false
+              },
+            )
+          } else {
+            LazyColumn(
+              modifier = Modifier.fillMaxWidth(),
+              contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+              item {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(text = selectedModelLabel, style = ClawTheme.type.label, color = ClawTheme.colors.text)
+                  if (modelSelectionLocked) {
+                    Text(text = nativeString("Model selection is locked for this session."), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
                   }
-                  LinearProgressIndicator(
-                    progress = { summary.fraction },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = contextColor,
-                    trackColor = ClawTheme.colors.surfacePressed,
-                  )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text(text = nativeString("Latest run"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                  TextButton(
-                    onClick = { if (admit()) showUsageDetails = !showUsageDetails },
-                    modifier = Modifier.semantics { stateDescription = if (showUsageDetails) nativeString("Expanded") else nativeString("Collapsed") },
-                  ) {
-                    Text(nativeString("Details"))
-                    Icon(if (showUsageDetails) Icons.Default.KeyboardArrowUp else Icons.Default.ArrowDropDown, contentDescription = null)
-                  }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                  ChatContextStat(label = nativeString("Non-cached input"), value = formatContextUsageTokens(contextUsage.inputTokens), modifier = Modifier.weight(1f))
-                  ChatContextStat(label = nativeString("Output"), value = formatContextUsageTokens(contextUsage.outputTokens), modifier = Modifier.weight(1f))
-                  ChatContextStat(label = nativeString("Est. cost"), value = formatContextEstimatedCost(contextUsage.estimatedCostUsd), modifier = Modifier.weight(1f))
-                }
-                if (showUsageDetails) {
-                  Text(text = nativeString("Non-cached input excludes cache reads."), style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle)
-                }
-                val latestCallUsage = latestChatMessageUsage(messages)
-                val latestCallCostStats = latestChatMessageCost(messages)?.let(::availableChatCostStats).orEmpty()
-                if (showUsageDetails && (latestCallUsage != null || latestCallCostStats.isNotEmpty())) {
-                  Text(text = nativeString("Latest model call"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
-                  latestCallUsage?.let { usage ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                      ChatContextStat(label = nativeString("Non-cached input"), value = formatContextUsageTokens(usage.input), modifier = Modifier.weight(1f))
-                      ChatContextStat(label = nativeString("Output"), value = formatContextUsageTokens(usage.output), modifier = Modifier.weight(1f))
-                      ChatContextStat(label = nativeString("Cache read"), value = formatContextUsageTokens(usage.cacheRead), modifier = Modifier.weight(1f))
-                    }
-                  }
-                  latestCallCostStats.chunked(2).forEach { row ->
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                      row.forEach { (label, value) ->
-                        ChatContextStat(
-                          label = label,
-                          value = formatContextEstimatedCost(value),
-                          modifier = Modifier.weight(1f),
-                        )
+                  chatContextSummary(contextUsage)?.let { summary ->
+                    val (pressureLabel, contextColor) =
+                      when {
+                        summary.percent >= 90 -> nativeString("Critical") to ClawTheme.colors.danger
+                        summary.percent >= 75 -> nativeString("Warning") to ClawTheme.colors.warning
+                        else -> null to ClawTheme.colors.primary
                       }
-                      if (row.size == 1) Box(modifier = Modifier.weight(1f))
+                    FlowRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                      Text(text = nativeString("Context window"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+                      Text(text = summary.detail, style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold), color = ClawTheme.colors.text)
+                      pressureLabel?.let { Text(text = it, style = ClawTheme.type.caption, color = contextColor) }
+                    }
+                    LinearProgressIndicator(
+                      progress = { summary.fraction },
+                      modifier = Modifier.fillMaxWidth().height(4.dp),
+                      color = contextColor,
+                      trackColor = ClawTheme.colors.surfacePressed,
+                    )
+                  }
+                  Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(text = nativeString("Latest run"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+                    TextButton(
+                      onClick = { if (admit()) showUsageDetails = !showUsageDetails },
+                      modifier = Modifier.semantics { stateDescription = if (showUsageDetails) nativeString("Expanded") else nativeString("Collapsed") },
+                    ) {
+                      Text(nativeString("Details"))
+                      Icon(if (showUsageDetails) Icons.Default.KeyboardArrowUp else Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                  }
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ChatContextStat(label = nativeString("Non-cached input"), value = formatContextUsageTokens(contextUsage.inputTokens), modifier = Modifier.weight(1f))
+                    ChatContextStat(label = nativeString("Output"), value = formatContextUsageTokens(contextUsage.outputTokens), modifier = Modifier.weight(1f))
+                    ChatContextStat(label = nativeString("Est. cost"), value = formatContextEstimatedCost(contextUsage.estimatedCostUsd), modifier = Modifier.weight(1f))
+                  }
+                  if (showUsageDetails) {
+                    Text(text = nativeString("Non-cached input excludes cache reads."), style = ClawTheme.type.caption, color = ClawTheme.colors.textSubtle)
+                  }
+                  val latestCallUsage = latestChatMessageUsage(messages)
+                  val latestCallCostStats = latestChatMessageCost(messages)?.let(::availableChatCostStats).orEmpty()
+                  if (showUsageDetails && (latestCallUsage != null || latestCallCostStats.isNotEmpty())) {
+                    Text(text = nativeString("Latest model call"), style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted)
+                    latestCallUsage?.let { usage ->
+                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ChatContextStat(label = nativeString("Non-cached input"), value = formatContextUsageTokens(usage.input), modifier = Modifier.weight(1f))
+                        ChatContextStat(label = nativeString("Output"), value = formatContextUsageTokens(usage.output), modifier = Modifier.weight(1f))
+                        ChatContextStat(label = nativeString("Cache read"), value = formatContextUsageTokens(usage.cacheRead), modifier = Modifier.weight(1f))
+                      }
+                    }
+                    latestCallCostStats.chunked(2).forEach { row ->
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      ) {
+                        row.forEach { (label, value) ->
+                          ChatContextStat(
+                            label = label,
+                            value = formatContextEstimatedCost(value),
+                            modifier = Modifier.weight(1f),
+                          )
+                        }
+                        if (row.size == 1) Box(modifier = Modifier.weight(1f))
+                      }
                     }
                   }
                 }
               }
-            }
-            item {
-              Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Surface(
-                  onClick = { if (admitPermissions()) showPermissionPicker = true },
-                  enabled = permissionPickerEnabled,
-                  modifier = Modifier.weight(1f).heightIn(min = ClawTheme.spacing.touchTarget),
-                  color = Color.Transparent,
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ChatPermissionIcon(mode = permissionMode, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text(nativeString("Permissions"), style = ClawTheme.type.body, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Surface(
+                    onClick = { if (admitPermissions()) showPermissionPicker = true },
+                    enabled = permissionPickerEnabled,
+                    modifier = Modifier.weight(1f).heightIn(min = ClawTheme.spacing.touchTarget),
+                    color = Color.Transparent,
+                  ) {
+                    Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                      ChatPermissionIcon(mode = permissionMode, contentDescription = null, modifier = Modifier.size(20.dp))
+                      Text(nativeString("Permissions"), style = ClawTheme.type.body, modifier = Modifier.weight(1f))
+                      Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                   }
-                }
-                Text(
-                  text = if (permissionModePending) nativeString("Applying permissions…") else chatPermissionModeLabel(permissionMode),
-                  style = ClawTheme.type.caption,
-                  color = ClawTheme.colors.textMuted,
-                  modifier = Modifier.padding(end = 20.dp),
-                )
-              }
-              permissionUnavailableReason?.let { reason ->
-                Text(reason, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-              }
-            }
-            if (modelSelectionLocked) return@LazyColumn
-            item {
-              HorizontalDivider(color = ClawTheme.colors.border)
-            }
-            item {
-              Surface(
-                onClick = { onSelect(null) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
-                color = Color.Transparent,
-                contentColor = ClawTheme.colors.text,
-              ) {
-                Text(
-                  text = nativeString("Default model"),
-                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                  style = ClawTheme.type.body,
-                )
-              }
-            }
-            item {
-              HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
-            }
-            listOf(
-              nativeString("Pinned") to sections.pinned,
-              nativeString("Recent") to sections.recent,
-              nativeString("Models") to sections.remaining,
-            ).forEach { (title, models) ->
-              if (models.isNotEmpty()) {
-                item(key = "section-$title") {
                   Text(
-                    text = title,
-                    modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp),
+                    text = if (permissionModePending) nativeString("Applying permissions…") else chatPermissionModeLabel(permissionMode),
                     style = ClawTheme.type.caption,
                     color = ClawTheme.colors.textMuted,
+                    modifier = Modifier.padding(end = 20.dp),
                   )
                 }
-                itemsIndexed(
-                  items = models,
-                  key = { _, model -> model.providerQualifiedRef() },
-                ) { _, model ->
-                  val ref = model.providerQualifiedRef()
-                  ChatModelPickerRow(
-                    model = model,
-                    pinned = ref in favorites,
-                    onSelect = { onSelect(ref) },
-                    onOpenProviders = { onOpenProviders(ref) },
-                    onToggleFavorite = { onToggleFavorite(ref) },
+                permissionUnavailableReason?.let { reason ->
+                  Text(reason, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                }
+              }
+              if (modelSelectionLocked) return@LazyColumn
+              item {
+                HorizontalDivider(color = ClawTheme.colors.border)
+              }
+              item {
+                Surface(
+                  onClick = { onSelect(null) },
+                  modifier = Modifier.fillMaxWidth().heightIn(min = ClawTheme.spacing.touchTarget),
+                  color = Color.Transparent,
+                  contentColor = ClawTheme.colors.text,
+                ) {
+                  Text(
+                    text = nativeString("Default model"),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    style = ClawTheme.type.body,
                   )
+                }
+              }
+              item {
+                HorizontalDivider(color = ClawTheme.colors.border, thickness = 1.dp)
+              }
+              listOf(
+                nativeString("Pinned") to sections.pinned,
+                nativeString("Recent") to sections.recent,
+                nativeString("Models") to sections.remaining,
+              ).forEach { (title, models) ->
+                if (models.isNotEmpty()) {
+                  item(key = "section-$title") {
+                    Text(
+                      text = title,
+                      modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 6.dp),
+                      style = ClawTheme.type.caption,
+                      color = ClawTheme.colors.textMuted,
+                    )
+                  }
+                  itemsIndexed(
+                    items = models,
+                    key = { _, model -> model.providerQualifiedRef() },
+                  ) { _, model ->
+                    val ref = model.providerQualifiedRef()
+                    ChatModelPickerRow(
+                      model = model,
+                      pinned = ref in favorites,
+                      onSelect = { onSelect(ref) },
+                      onOpenProviders = { onOpenProviders(ref) },
+                      onToggleFavorite = { onToggleFavorite(ref) },
+                    )
+                  }
                 }
               }
             }
@@ -5489,7 +5855,6 @@ private fun ChatModelPickerSheet(
         }
       }
     }
-  }
   }
 }
 
@@ -5626,31 +5991,6 @@ private fun SlashCommandRow(
   }
 }
 
-@Composable
-private fun ChatOfflineNotice(
-  status: String,
-  onFixConnection: () -> Unit,
-  onCopyDiagnostics: () -> Unit,
-) {
-  ClawPanel(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-      Text(
-        text = nativeString("Gateway offline"),
-        style = ClawTheme.type.caption.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
-        color = ClawTheme.colors.warning,
-      )
-      Text(
-        text = status,
-        style = ClawTheme.type.caption.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
-        color = ClawTheme.colors.textMuted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      ChatOfflineActions(onFixConnection = onFixConnection, onCopyDiagnostics = onCopyDiagnostics)
-    }
-  }
-}
-
 internal data class ChatPermissionOption(
   val mode: ChatPermissionMode?,
   val label: String,
@@ -5738,6 +6078,7 @@ private fun ChatInputPill(
 ) {
   val keyboardController = LocalSoftwareKeyboardController.current
   val focusManager = LocalFocusManager.current
+
   fun dismissKeyboardForPicker() {
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
@@ -5947,7 +6288,10 @@ private fun ChatInputPill(
               thinkingLevelEnabled = thinkingLevelEnabled,
               fastMode = fastMode,
               fastModeEnabled = fastModeEnabled,
-              onOpen = { dismissKeyboardForPicker(); onOpenEffortPicker() },
+              onOpen = {
+                dismissKeyboardForPicker()
+                onOpenEffortPicker()
+              },
             )
           }
         }
@@ -6566,7 +6910,7 @@ internal fun userFacingChatError(
   val lower = error.lowercase(Locale.US)
   return when {
     lower.contains("not connected") && gatewayConnected -> nativeString("Chat is still checking Gateway health.")
-    lower.contains("not connected") -> nativeString("Gateway is offline. Fix the connection below or copy diagnostics.")
+    lower.contains("not connected") -> nativeString("网关离线，请在设置中检查连接。")
     lower.contains("unauthorized") || lower.contains("auth") -> nativeString("Gateway authentication needs attention.")
     else -> error
   }

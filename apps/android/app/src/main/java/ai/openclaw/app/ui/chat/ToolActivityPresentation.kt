@@ -40,19 +40,45 @@ internal fun completedToolKind(name: String): CompletedToolKind {
     "progress_card" -> return CompletedToolKind.Progress
   }
   return when {
-    n.contains("web_search") || n.contains("websearch") -> CompletedToolKind.WebSearch
-    n.contains("search") && (n.contains("web") || n.contains("internet") || n.contains("google") || n.contains("bing")) ->
+    n.contains("web_search") || n.contains("websearch") -> {
       CompletedToolKind.WebSearch
-    n.contains("fetch") || n.contains("browse") || n.contains("scrape") || n.contains("crawl") || n.contains("http") ->
+    }
+
+    n.contains("search") && (n.contains("web") || n.contains("internet") || n.contains("google") || n.contains("bing")) -> {
+      CompletedToolKind.WebSearch
+    }
+
+    n.contains("fetch") || n.contains("browse") || n.contains("scrape") || n.contains("crawl") || n.contains("http") -> {
       CompletedToolKind.Fetch
-    n.contains("search") || n.contains("grep") || n.contains("glob") || n.contains("query") -> CompletedToolKind.Search
-    n.contains("read") || n.contains("cat") || n.contains("view_file") || n.contains("open") -> CompletedToolKind.Read
-    n.contains("edit") || n.contains("patch") || n.contains("replace") || n.contains("modify") -> CompletedToolKind.Edit
-    n.contains("write") || n.contains("create") || n.contains("append") || n.contains("save") -> CompletedToolKind.Write
-    n.contains("exec") || n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("run_") ->
+    }
+
+    n.contains("search") || n.contains("grep") || n.contains("glob") || n.contains("query") -> {
+      CompletedToolKind.Search
+    }
+
+    n.contains("read") || n.contains("cat") || n.contains("view_file") || n.contains("open") -> {
+      CompletedToolKind.Read
+    }
+
+    n.contains("edit") || n.contains("patch") || n.contains("replace") || n.contains("modify") -> {
+      CompletedToolKind.Edit
+    }
+
+    n.contains("write") || n.contains("create") || n.contains("append") || n.contains("save") -> {
+      CompletedToolKind.Write
+    }
+
+    n.contains("exec") || n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("run_") -> {
       CompletedToolKind.Command
-    n.contains("progress") -> CompletedToolKind.Progress
-    else -> CompletedToolKind.Other
+    }
+
+    n.contains("progress") -> {
+      CompletedToolKind.Progress
+    }
+
+    else -> {
+      CompletedToolKind.Other
+    }
   }
 }
 
@@ -90,8 +116,7 @@ internal fun fileDisplayName(path: String): String {
   return name.ifEmpty { path }
 }
 
-internal fun isFileToolKind(kind: CompletedToolKind): Boolean =
-  kind == CompletedToolKind.Read || kind == CompletedToolKind.Edit || kind == CompletedToolKind.Write
+internal fun isFileToolKind(kind: CompletedToolKind): Boolean = kind == CompletedToolKind.Read || kind == CompletedToolKind.Edit || kind == CompletedToolKind.Write
 
 /** Short object name shown after the verb, so a row reads 已写入 src/Main.kt. */
 internal fun toolTargetLabel(
@@ -101,18 +126,20 @@ internal fun toolTargetLabel(
   val kind = completedToolKind(name)
   val raw =
     when (kind) {
-      CompletedToolKind.Command ->
+      CompletedToolKind.Command -> {
         args.string("command")
           ?: args.string("cmd")
           ?: args.string("description")
+      }
 
-      CompletedToolKind.WebSearch ->
+      CompletedToolKind.WebSearch -> {
         args.string("query")
           ?: args.string("q")
           ?: args.string("search")
           ?: args.string("keywords")
+      }
 
-      else ->
+      else -> {
         args.string("path")
           ?: args.string("filePath")
           ?: args.string("file")
@@ -121,6 +148,7 @@ internal fun toolTargetLabel(
           ?: args.string("url")
           ?: args.string("target")
           ?: args.string("description")
+      }
     }
   return if (isFileToolKind(kind)) {
     raw?.let(::fileDisplayName)

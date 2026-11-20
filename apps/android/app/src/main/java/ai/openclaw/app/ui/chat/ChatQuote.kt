@@ -142,8 +142,7 @@ private fun chatMessageMatchesQuote(
 private val quoteLinkBlueLight = Color(0xFF2563EB)
 private val quoteLinkBlueDark = Color(0xFF6EA8FF)
 
-internal fun chatQuoteLinkColor(canvas: Color): Color =
-  if (canvas.luminance() < 0.5f) quoteLinkBlueDark else quoteLinkBlueLight
+internal fun chatQuoteLinkColor(canvas: Color): Color = if (canvas.luminance() < 0.5f) quoteLinkBlueDark else quoteLinkBlueLight
 
 /** The single blue affordance a sent quote leaves in the transcript. */
 @Composable
@@ -164,8 +163,7 @@ internal fun ChatQuotedMessageLink(
           interactionSource = interaction,
           indication = null,
           onClick = { onClick?.invoke() },
-        )
-        .padding(vertical = 1.dp),
+        ).padding(vertical = 1.dp),
   )
 }
 
@@ -199,15 +197,16 @@ internal fun ChatQuoteCapsule(
     ) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
-          text = buildAnnotatedString {
-            withStyle(SpanStyle(color = colors.textMuted, fontWeight = FontWeight.Medium)) {
-              append(nativeString("Quote"))
-            }
-            append("  ")
-            withStyle(SpanStyle(color = colors.text)) {
-              append(quote.body)
-            }
-          },
+          text =
+            buildAnnotatedString {
+              withStyle(SpanStyle(color = colors.textMuted, fontWeight = FontWeight.Medium)) {
+                append(nativeString("Quote"))
+              }
+              append("  ")
+              withStyle(SpanStyle(color = colors.text)) {
+                append(quote.body)
+              }
+            },
           style = ClawTheme.type.caption.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,

@@ -155,6 +155,7 @@ private fun AppearanceOverviewScreen(
   val themeFamily by viewModel.appearanceThemeFamily.collectAsState()
   val accentArgb by viewModel.appearanceAccentArgb.collectAsState()
   val textScale by viewModel.appearanceTextScale.collectAsState()
+  val processPreviewLines by viewModel.appearanceProcessPreviewLines.collectAsState()
   val hapticsEnabled by viewModel.hapticsEnabled.collectAsState()
   val composerBarStyle by viewModel.composerBarStyle.collectAsState()
   val startupPage by viewModel.appearanceStartupPage.collectAsState()
@@ -172,6 +173,7 @@ private fun AppearanceOverviewScreen(
   val backdrop = rememberClawBackdrop()
   val startupMenuState = rememberClawMorphMenuState()
   val startupTrigger = rememberClawMorphTrigger(startupMenuState)
+  val processPreviewTrigger = rememberClawMorphTrigger(startupMenuState)
   val scrollState = rememberScrollState()
   val collapsePx = with(density) { 72.dp.toPx() }
   val chromeThreshold = with(density) { 8.dp.toPx() }
@@ -362,6 +364,24 @@ private fun AppearanceOverviewScreen(
                       label = page.displayLabel,
                       selected = page == startupPage,
                       onClick = { viewModel.setAppearanceStartupPage(page) },
+                    )
+                  }
+                }
+              },
+            )
+            MiuixValueRow(
+              title = "显示过程行数",
+              value = "${processPreviewLines} 行",
+              reserveIconSpace = false,
+              trailingIcon = Icons.Default.UnfoldMore,
+              trailingModifier = processPreviewTrigger.modifier,
+              onClick = {
+                processPreviewTrigger.open(origin = TransformOrigin(1f, 0f), panelWidth = 180.dp) {
+                  listOf(4, 6, 8, 10).forEach { lines ->
+                    ClawGlassMenuItem(
+                      label = "$lines 行",
+                      selected = lines == processPreviewLines,
+                      onClick = { viewModel.setAppearanceProcessPreviewLines(lines) },
                     )
                   }
                 }
@@ -620,8 +640,7 @@ private fun AppearanceThemeFamilyCard(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) AppearanceSelectionBlue else ClawTheme.colors.border.copy(alpha = 0.7f),
             shape = shape,
-          )
-          .clickable(role = Role.RadioButton, onClick = onClick)
+          ).clickable(role = Role.RadioButton, onClick = onClick)
           .padding(10.dp),
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -793,5 +812,4 @@ private fun AppLanguagePickerSheet(
   }
 }
 
-private fun appLanguageTitle(language: AppLanguage): String =
-  if (language == AppLanguage.System) "跟随系统" else language.displayName
+private fun appLanguageTitle(language: AppLanguage): String = if (language == AppLanguage.System) "跟随系统" else language.displayName

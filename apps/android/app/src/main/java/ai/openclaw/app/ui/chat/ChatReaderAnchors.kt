@@ -206,8 +206,7 @@ internal class ChatReaderAnchors(
     return previous to y
   }
 
-  fun needsCorrection(): Boolean =
-    !correctionSuppressed && current()?.let { (point, y) -> (point.targetY - y).roundToInt() != 0 } == true
+  fun needsCorrection(): Boolean = !correctionSuppressed && current()?.let { (point, y) -> (point.targetY - y).roundToInt() != 0 } == true
 
   /**
    * Moves the content by [delta] pixels of *screen* movement: positive pushes the

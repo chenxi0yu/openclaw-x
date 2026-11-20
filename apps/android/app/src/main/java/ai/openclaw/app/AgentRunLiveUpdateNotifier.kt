@@ -56,8 +56,7 @@ internal fun buildAgentRunNotification(
       if (Build.VERSION.SDK_INT >= 36) {
         setShortCriticalText(phaseLabel)
       }
-    }
-    .build()
+    }.build()
 }
 
 private const val agentRunLaunchRequestCode = 3

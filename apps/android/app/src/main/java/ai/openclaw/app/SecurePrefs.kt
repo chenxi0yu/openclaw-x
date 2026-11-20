@@ -2,15 +2,15 @@
 
 package ai.openclaw.app
 
-import ai.openclaw.app.ui.design.DEFAULT_APP_TEXT_SCALE
-import ai.openclaw.app.ui.design.MAX_APP_TEXT_SCALE
-import ai.openclaw.app.ui.design.MIN_APP_TEXT_SCALE
-import ai.openclaw.app.update.AppUpdateSource
 import ai.openclaw.app.gateway.GatewayBootstrapHandoff
 import ai.openclaw.app.gateway.GatewayCustomHeaders
 import ai.openclaw.app.gateway.GatewayRegistryStore
 import ai.openclaw.app.gateway.GatewayStoreMigration
 import ai.openclaw.app.node.parseHexColorArgb
+import ai.openclaw.app.ui.design.DEFAULT_APP_TEXT_SCALE
+import ai.openclaw.app.ui.design.MAX_APP_TEXT_SCALE
+import ai.openclaw.app.ui.design.MIN_APP_TEXT_SCALE
+import ai.openclaw.app.update.AppUpdateSource
 import ai.openclaw.app.voice.VoiceWakePreferences
 import android.content.Context
 import android.content.SharedPreferences
@@ -126,6 +126,7 @@ class SecurePrefs(
     private const val appearanceThemeFamilyKey = "appearance.themeFamily"
     private const val appearanceAccentArgbKey = "appearance.accentArgb"
     private const val appearanceTextScaleKey = "appearance.textScale"
+    private const val appearanceProcessPreviewLinesKey = "appearance.processPreviewLines"
     private const val hapticsEnabledKey = "appearance.hapticsEnabled"
     private const val appearanceStartupPageKey = "appearance.startupPage"
     private const val appearanceLastShellTabKey = "appearance.lastShellTab"
@@ -156,6 +157,8 @@ class SecurePrefs(
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
+    private val PROCESS_PREVIEW_LINE_OPTIONS = listOf(4, 6, 8, 10)
+    private const val DEFAULT_PROCESS_PREVIEW_LINES = 4
   }
 
   private val appContext = context.applicationContext
@@ -319,6 +322,10 @@ class SecurePrefs(
     MutableStateFlow(loadAppearanceTextScale())
   val appearanceTextScale: StateFlow<Float> = _appearanceTextScale
 
+  private val _appearanceProcessPreviewLines =
+    MutableStateFlow(loadAppearanceProcessPreviewLines())
+  val appearanceProcessPreviewLines: StateFlow<Int> = _appearanceProcessPreviewLines
+
   // Haptics are a device feel, not an account preference: like text scale it stays
   // local so a phone that buzzes never makes a tablet buzz.
   private val _hapticsEnabled = MutableStateFlow(plainPrefs.getBoolean(hapticsEnabledKey, true))
@@ -334,6 +341,19 @@ class SecurePrefs(
     val clamped = if (value.isFinite()) value.coerceIn(MIN_APP_TEXT_SCALE, MAX_APP_TEXT_SCALE) else DEFAULT_APP_TEXT_SCALE
     plainPrefs.edit { putFloat(appearanceTextScaleKey, clamped) }
     _appearanceTextScale.value = clamped
+  }
+
+  private fun loadAppearanceProcessPreviewLines(): Int {
+    return PROCESS_PREVIEW_LINE_OPTIONS
+      .firstOrNull { it == plainPrefs.getInt(appearanceProcessPreviewLinesKey, DEFAULT_PROCESS_PREVIEW_LINES) }
+      ?: DEFAULT_PROCESS_PREVIEW_LINES
+  }
+
+  fun setAppearanceProcessPreviewLines(value: Int) {
+    val normalized =
+      PROCESS_PREVIEW_LINE_OPTIONS.firstOrNull { it == value } ?: DEFAULT_PROCESS_PREVIEW_LINES
+    plainPrefs.edit { putInt(appearanceProcessPreviewLinesKey, normalized) }
+    _appearanceProcessPreviewLines.value = normalized
   }
 
   fun setHapticsEnabled(enabled: Boolean) {

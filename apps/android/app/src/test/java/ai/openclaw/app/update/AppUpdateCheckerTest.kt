@@ -22,8 +22,7 @@ class AppUpdateCheckerTest {
   private fun feed(
     newestTag: String,
     notesHtml: String,
-  ) =
-    """
+  ) = """
     <?xml version="1.0" encoding="UTF-8"?>
     <feed xmlns="http://www.w3.org/2005/Atom">
       <id>tag:github.com,2008:https://github.com/chenxi0yu/openclaw-x/releases</id>

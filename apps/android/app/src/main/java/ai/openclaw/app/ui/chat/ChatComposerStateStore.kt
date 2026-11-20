@@ -372,7 +372,10 @@ internal class ChatComposerStateStore(
     synchronized(lock) {
       removeMediaOwnersLocked(matches)
       textDrafts.removeOwners(matches)
-      quoteDrafts.keys.toList().filter(matches).forEach(quoteDrafts::remove)
+      quoteDrafts.keys
+        .toList()
+        .filter(matches)
+        .forEach(quoteDrafts::remove)
       val currentSendStates = sendStatesState.value
       var nextSendStates = currentSendStates.filterKeys { !matches(it) }
       val retainedEntry =

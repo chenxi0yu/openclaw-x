@@ -38,8 +38,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import java.util.Locale
 import top.yukonga.miuix.kmp.icon.extended.Mic as MiuixMic
 import top.yukonga.miuix.kmp.icon.extended.Pause as MiuixPause
 

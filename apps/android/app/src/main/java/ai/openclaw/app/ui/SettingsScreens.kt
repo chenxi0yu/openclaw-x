@@ -4,8 +4,6 @@ import ai.openclaw.app.AndroidLicenseNotice
 import ai.openclaw.app.AppLogRange
 import ai.openclaw.app.AppearanceThemeMode
 import ai.openclaw.app.BuildConfig
-import ai.openclaw.app.captureAppLogSnapshot
-import ai.openclaw.app.shareAppLogSnapshot
 import ai.openclaw.app.CronEditorDraftState
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayCronActionState
@@ -30,6 +28,7 @@ import ai.openclaw.app.R
 import ai.openclaw.app.SensitiveFeatureConfig
 import ai.openclaw.app.VoiceCaptureMode
 import ai.openclaw.app.appLanguageRowSubtitle
+import ai.openclaw.app.captureAppLogSnapshot
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
@@ -47,13 +46,14 @@ import ai.openclaw.app.locationModeAfterBackgroundSettings
 import ai.openclaw.app.node.DeviceNotificationListenerService
 import ai.openclaw.app.photoReadPermissionsForRequest
 import ai.openclaw.app.reconcileRestoredAction
+import ai.openclaw.app.shareAppLogSnapshot
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawIconBadge
-import ai.openclaw.app.ui.design.ClawMorphMenuOverlay
 import ai.openclaw.app.ui.design.ClawListItem
 import ai.openclaw.app.ui.design.ClawListPanel
+import ai.openclaw.app.ui.design.ClawMorphMenuOverlay
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawPrimaryButton
@@ -113,11 +113,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -129,21 +124,31 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -175,6 +180,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -214,13 +220,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -229,31 +234,26 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBars
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -836,7 +836,9 @@ private fun ProfileSettingsScreen(
           notice = "名字已保存"
         }
 
-        else -> nameError = profileWriteErrorText(result)
+        else -> {
+          nameError = profileWriteErrorText(result)
+        }
       }
       nameSaving = false
     }
@@ -959,7 +961,7 @@ private fun ProfileSettingsScreen(
               )
             }
 
-            is GatewayProfileState.Ready -> Unit
+            is GatewayProfileState.Ready -> {}
           }
         } else {
           AccountSettingRow(
@@ -2711,7 +2713,10 @@ private fun AboutSettingsScreen(
         if (listState.firstVisibleItemIndex > 0) {
           1f
         } else {
-          val spacerSize = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size ?: 1
+          val spacerSize =
+            listState.layoutInfo.visibleItemsInfo
+              .firstOrNull { it.index == 0 }
+              ?.size ?: 1
           (listState.firstVisibleItemScrollOffset / spacerSize.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
         }
       }
@@ -2814,119 +2819,118 @@ private fun AboutSettingsScreen(
               // over the fading hero.
               Spacer(modifier = Modifier.fillMaxWidth().height(heroHeight))
             }
-      item {
-        MiuixGroup {
-          AboutInfoRow(label = nativeString("二次开发"), value = "chenxi0yu")
-          AboutInfoRow(label = nativeString("软件版本"), value = identity.version)
-          AboutInfoRow(label = nativeString("提交"), value = identity.commit, onClick = commitClick, monospace = true)
-          AboutInfoRow(label = nativeString("构建日期"), value = identity.built)
-        }
-      }
-      item {
-        MiuixGroup {
-          // The device-card pattern: the section title lives INSIDE the card,
-          // above its stat rows — sized like a card title, not a hero heading.
-          Text(
-            text = "Gateway",
-            style = ClawTheme.type.title.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-            color = ClawTheme.colors.text,
-            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp),
-          )
-          AboutGatewayStatRow(value = gatewayType, caption = nativeString("网关类型"))
-          AboutGatewayStatRow(value = currentGatewayVersion ?: "—", caption = nativeString("版本号"))
-        }
-      }
-      item {
-        MiuixGroup {
-          aboutLinks.forEach { link ->
-            MiuixValueRow(
-              title = aboutLinkTitle(link.title),
-              value = link.subtitle,
-              reserveIconSpace = false,
-              onClick = { uriHandler.openUri(link.url) },
-            )
-          }
-        }
-      }
-      item {
-        MiuixGroup {
-          // The menu grows out of the trailing "导出 ⇅" cluster through the
-          // transcript's shared morph surface; the whole row is the tap target.
-          Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Button) {
-                  if (logCapturing) return@clickable
-                  logTrigger.open(
-                    origin = TransformOrigin(1f, 1f),
-                    panelWidth = 200.dp,
-                  ) {
-                    AppLogRange.entries.forEach { range ->
-                      ClawGlassMenuItem(
-                        label = range.title,
-                        icon =
-                          when (range) {
-                            AppLogRange.LastHour -> Icons.Default.Schedule
-                            AppLogRange.Today -> Icons.Default.Today
-                            AppLogRange.Full -> Icons.Default.Description
-                          },
-                        onClick = {
-                          if (logCapturing) return@ClawGlassMenuItem
-                          logCapturing = true
-                          scope.launch {
-                            val file = withContext(Dispatchers.IO) { captureAppLogSnapshot(context, range) }
-                            logCapturing = false
-                            if (file == null) {
-                              Toast.makeText(context, nativeString("日志提取失败"), Toast.LENGTH_SHORT).show()
-                            } else {
-                              shareAppLogSnapshot(context, file)
-                            }
+            item {
+              MiuixGroup {
+                AboutInfoRow(label = nativeString("二次开发"), value = "chenxi0yu")
+                AboutInfoRow(label = nativeString("软件版本"), value = identity.version)
+                AboutInfoRow(label = nativeString("提交"), value = identity.commit, onClick = commitClick, monospace = true)
+                AboutInfoRow(label = nativeString("构建日期"), value = identity.built)
+              }
+            }
+            item {
+              MiuixGroup {
+                // The device-card pattern: the section title lives INSIDE the card,
+                // above its stat rows — sized like a card title, not a hero heading.
+                Text(
+                  text = "Gateway",
+                  style = ClawTheme.type.title.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                  color = ClawTheme.colors.text,
+                  modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp),
+                )
+                AboutGatewayStatRow(value = gatewayType, caption = nativeString("网关类型"))
+                AboutGatewayStatRow(value = currentGatewayVersion ?: "—", caption = nativeString("版本号"))
+              }
+            }
+            item {
+              MiuixGroup {
+                aboutLinks.forEach { link ->
+                  MiuixValueRow(
+                    title = aboutLinkTitle(link.title),
+                    value = link.subtitle,
+                    reserveIconSpace = false,
+                    onClick = { uriHandler.openUri(link.url) },
+                  )
+                }
+              }
+            }
+            item {
+              MiuixGroup {
+                // The menu grows out of the trailing "导出 ⇅" cluster through the
+                // transcript's shared morph surface; the whole row is the tap target.
+                Row(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .clickable(role = Role.Button) {
+                        if (logCapturing) return@clickable
+                        logTrigger.open(
+                          origin = TransformOrigin(1f, 1f),
+                          panelWidth = 200.dp,
+                        ) {
+                          AppLogRange.entries.forEach { range ->
+                            ClawGlassMenuItem(
+                              label = range.title,
+                              icon =
+                                when (range) {
+                                  AppLogRange.LastHour -> Icons.Default.Schedule
+                                  AppLogRange.Today -> Icons.Default.Today
+                                  AppLogRange.Full -> Icons.Default.Description
+                                },
+                              onClick = {
+                                if (logCapturing) return@ClawGlassMenuItem
+                                logCapturing = true
+                                scope.launch {
+                                  val file = withContext(Dispatchers.IO) { captureAppLogSnapshot(context, range) }
+                                  logCapturing = false
+                                  if (file == null) {
+                                    Toast.makeText(context, nativeString("日志提取失败"), Toast.LENGTH_SHORT).show()
+                                  } else {
+                                    shareAppLogSnapshot(context, file)
+                                  }
+                                }
+                              },
+                            )
                           }
-                        },
-                      )
-                    }
+                        }
+                      }.padding(horizontal = 16.dp, vertical = 13.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = nativeString("软件日志"),
+                    style = ClawTheme.type.body.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                    color = ClawTheme.colors.text,
+                  )
+                  Row(
+                    modifier = logTrigger.modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = nativeString("导出"),
+                      style = ClawTheme.type.body.copy(fontSize = 14.sp),
+                      color = ClawTheme.colors.textMuted,
+                      maxLines = 1,
+                    )
+                    Icon(
+                      imageVector = Icons.Default.UnfoldMore,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                      tint = ClawTheme.colors.textMuted,
+                    )
                   }
                 }
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = nativeString("软件日志"),
-              style = ClawTheme.type.body.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
-              color = ClawTheme.colors.text,
-            )
-            Row(
-              modifier = logTrigger.modifier,
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+              }
+            }
+            item {
               Text(
-                text = nativeString("导出"),
-                style = ClawTheme.type.body.copy(fontSize = 14.sp),
-                color = ClawTheme.colors.textMuted,
-                maxLines = 1,
-              )
-              Icon(
-                imageVector = Icons.Default.UnfoldMore,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = ClawTheme.colors.textMuted,
+                text = nativeString("基于 OpenClaw 二次开发 · OpenClaw 采用 MIT 协议"),
+                style = ClawTheme.type.caption,
+                color = ClawTheme.colors.textSubtle,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
               )
             }
-          }
-        }
-      }
-      item {
-        Text(
-          text = nativeString("基于 OpenClaw 二次开发 · OpenClaw 采用 MIT 协议"),
-          style = ClawTheme.type.caption,
-          color = ClawTheme.colors.textSubtle,
-          modifier = Modifier.fillMaxWidth(),
-          textAlign = TextAlign.Center,
-        )
-      }
           }
         }
       }
@@ -2942,7 +2946,12 @@ private fun AboutSettingsScreen(
         modifier = Modifier.align(Alignment.TopStart).padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = ClawTheme.spacing.sm),
       )
       Box(
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = statusBarHeight).height(ClawTopBarContentHeight).fillMaxWidth(),
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = statusBarHeight)
+            .height(ClawTopBarContentHeight)
+            .fillMaxWidth(),
         contentAlignment = Alignment.Center,
       ) {
         Text(

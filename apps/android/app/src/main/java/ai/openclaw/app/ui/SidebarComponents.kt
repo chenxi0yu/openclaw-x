@@ -4,13 +4,12 @@ import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.isSessionRunActive
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawGlassMenuDefaults
+import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
 import ai.openclaw.app.ui.design.clawMorphTrigger
-import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.sessionColor
 import ai.openclaw.app.ui.design.sessionColorStripe
-
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -60,14 +59,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -83,7 +82,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import kotlin.math.abs
 import top.yukonga.miuix.kmp.icon.extended.Alarm as MiuixAlarm
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
@@ -94,8 +95,6 @@ import top.yukonga.miuix.kmp.icon.extended.Pin as MiuixPin
 import top.yukonga.miuix.kmp.icon.extended.Report as MiuixReport
 import top.yukonga.miuix.kmp.icon.extended.Search as MiuixSearch
 import top.yukonga.miuix.kmp.icon.extended.Timer as MiuixTimer
-import kotlinx.coroutines.CancellationException
-import kotlin.math.abs
 
 @Composable
 internal fun sidebarSearchLabel(): String = nativeString("Search sessions")
@@ -348,8 +347,7 @@ internal fun SidebarNavigationRow(
           scaleX = if (visualDragging) 1.015f else 1f
           scaleY = if (visualDragging) 1.015f else 1f
           shadowElevation = if (visualDragging) 10.dp.toPx() else 0f
-        }
-        .semantics {
+        }.semantics {
           if (pinStateDescription != null) stateDescription = pinStateDescription
         }.pointerInput(destination, thresholdPx) {
           detectSidebarRowDrag(
@@ -386,8 +384,7 @@ internal fun SidebarNavigationRow(
             indication = null,
             role = Role.Button,
             onClick = onClick,
-          )
-          .padding(horizontal = 12.dp, vertical = 8.dp),
+          ).padding(horizontal = 12.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

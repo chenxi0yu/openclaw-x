@@ -223,7 +223,10 @@ internal fun ReleaseUpdateSheet(
  * its own line underneath.
  */
 @Composable
-private fun ReleaseUpdatePageCard(page: ReleaseUpdatePage, modifier: Modifier = Modifier) {
+private fun ReleaseUpdatePageCard(
+  page: ReleaseUpdatePage,
+  modifier: Modifier = Modifier,
+) {
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
   Column(
