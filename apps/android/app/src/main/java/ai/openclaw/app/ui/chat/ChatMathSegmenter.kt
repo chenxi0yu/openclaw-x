@@ -72,9 +72,9 @@ internal fun segmentChatMarkdown(
     while (
       closeIndex < lines.size &&
       (
-        closeIndex !in topLevelParagraphLines ||
+        (closeIndex !in topLevelParagraphLines && !lines[closeIndex].trimStart().startsWith(">")) ||
           closeIndex in protectedInlineLines ||
-          !opener.isClose(lines[closeIndex])
+          opener.closeContent(lines[closeIndex]) == null
       )
     ) {
       closeIndex += 1
@@ -84,6 +84,12 @@ internal fun segmentChatMarkdown(
       if (isStreaming) {
         // One unmatched opener owns the remaining stream; later delimiter-looking lines stay text.
         break
+      }
+      if (opener.leadingLatex.isNotBlank()) {
+        // The opener already carries TeX on its own line; the chunk promoter
+        // cannot reassemble that without it, so leave the source as text.
+        lineIndex += 1
+        continue
       }
       // Nothing ever closes this opener in a finished message. Swallowing every
       // following line would hide prose behind a parse failure, and leaving them
@@ -105,9 +111,12 @@ internal fun segmentChatMarkdown(
     }
 
     val latex =
-      lines
-        .subList(lineIndex + 1, closeIndex)
-        .joinToString("\n") { MathDelimiter.stripBlockquotePrefix(it) }
+      buildList {
+          if (opener.leadingLatex.isNotBlank()) add(opener.leadingLatex)
+          lines.subList(lineIndex + 1, closeIndex).forEach { add(MathDelimiter.stripBlockquotePrefix(it)) }
+          opener.closeContent(lines[closeIndex])?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        .joinToString("\n")
         .trim()
     extractions.add(MathExtraction(lineIndex..closeIndex, latex))
     lineIndex = closeIndex + 1
@@ -277,8 +286,20 @@ private fun chunkContainsCjk(line: String): Boolean =
 private data class MathDelimiter(
   val close: String,
   val sameLineLatex: String?,
+  /** TeX that followed an opener whose fence closes on a later line. */
+  val leadingLatex: String = "",
 ) {
-  fun isClose(line: String): Boolean = stripBlockquotePrefix(line).trim() == close
+  /**
+   * Body carved out of a closing line, or null when the line does not close the
+   * fence. A fence closes either on its own line ("$$") or behind the last TeX
+   * line ("\end{aligned}$$"), which is how models usually close matrices.
+   */
+  fun closeContent(line: String): String? {
+    val body = stripBlockquotePrefix(line).trim()
+    if (body == close) return ""
+    if (!body.endsWith(close)) return null
+    return body.removeSuffix(close).trimEnd()
+  }
 
   companion object {
     fun parse(line: String): MathDelimiter? {
@@ -294,8 +315,13 @@ private data class MathDelimiter(
       val remainder = suffix.removePrefix(open)
       if (remainder.isBlank()) return MathDelimiter(close = close, sameLineLatex = null)
       val closeIndex = remainder.lastIndexOf(close)
-      if (closeIndex < 0 || remainder.substring(closeIndex + close.length).isNotBlank()) return null
-      return MathDelimiter(close = close, sameLineLatex = remainder.substring(0, closeIndex).trim())
+      if (closeIndex >= 0 && remainder.substring(closeIndex + close.length).isNotBlank()) return null
+      if (closeIndex >= 0) {
+        return MathDelimiter(close = close, sameLineLatex = remainder.substring(0, closeIndex).trim())
+      }
+      // "$$content" whose fence closes on a later line: the content is the
+      // block's first TeX line, not a same-line formula.
+      return MathDelimiter(close = close, sameLineLatex = null, leadingLatex = remainder.trim())
     }
 
     fun stripBlockquotePrefix(line: String): String {

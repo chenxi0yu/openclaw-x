@@ -58,6 +58,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -119,6 +120,14 @@ internal object ClawMorphMenuDefaults {
    */
   val OpenBlur: Dp = ClawGlassMenuDefaults.BlurRadius
 
+  /** Attachment-menu liquid glass: shallow blur, high transparency, visible dispersion. */
+  val LiquidCollapsedBlur: Dp = 3.dp
+  val LiquidOpenBlur: Dp = 6.dp
+  const val LiquidTintAlphaDark = 0.18f
+  const val LiquidTintAlphaLight = 0.22f
+  const val LiquidScrimAlphaDark = 0.06f
+  const val LiquidScrimAlphaLight = 0.10f
+
   /**
    * Exit recoil travel, along the collapse direction. The glass fades out at
    * `fraction * 5`, so by the time the bounce spring overshoots the glass is
@@ -151,6 +160,9 @@ internal class ClawMorphMenuState {
    * backdrop layer re-records it and the panel's blur churned every frame.
    */
   var haze: HazeState? = null
+
+  /** Use the header capsule's Backdrop material with chromatic dispersion. */
+  var liquidGlass by mutableStateOf(false)
 
   /**
    * Critically damped growth. A size-animated glass rebuilds its blur whenever
@@ -573,22 +585,23 @@ private fun ClawMorphMenuGlass(
 
   // Quantized blur ramp (see Defaults for why the steps must be discrete).
   val blurStep = (fraction.coerceIn(0f, 1f) * ClawMorphMenuDefaults.BlurSteps).roundToInt()
+  val useLiquidGlass = state.liquidGlass
   val blurDp =
     lerp(
-      ClawMorphMenuDefaults.CollapsedBlur,
-      ClawMorphMenuDefaults.OpenBlur,
+      if (useLiquidGlass) ClawMorphMenuDefaults.LiquidCollapsedBlur else ClawMorphMenuDefaults.CollapsedBlur,
+      if (useLiquidGlass) ClawMorphMenuDefaults.LiquidOpenBlur else ClawMorphMenuDefaults.OpenBlur,
       blurStep.toFloat() / ClawMorphMenuDefaults.BlurSteps,
     )
   // Remembered on the quantized step: the identity change is what makes
   // drawBackdrop rebuild its RenderEffect, and it happens 8 times, not 60.
   val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
-    remember(blurStep) {
+    remember(blurStep, useLiquidGlass, blurDp) {
       {
         vibrancy()
         blur(blurDp.toPx())
         // Constant lens on the edge field: growing it with the panel would
         // distort the edge as the surface expands.
-        lens(8.dp.toPx(), 24.dp.toPx())
+        lens(8.dp.toPx(), 24.dp.toPx(), chromaticAberration = useLiquidGlass)
       }
     }
   // drawBackdrop keys its RenderEffect on the identity of every lambda it
@@ -599,15 +612,28 @@ private fun ClawMorphMenuGlass(
   val surfaceTintAlpha =
     if (state.tintAlpha >= 0f) {
       state.tintAlpha
+    } else if (useLiquidGlass) {
+      if (dark) ClawMorphMenuDefaults.LiquidTintAlphaDark else ClawMorphMenuDefaults.LiquidTintAlphaLight
     } else if (dark) {
       ClawGlassMenuDefaults.TintAlphaDark
     } else {
       ClawGlassMenuDefaults.TintAlphaLight
     }
   val surfaceFill = if (dark) colors.surfaceRaised else androidx.compose.ui.graphics.Color.White
+  val liquidScrimAlpha =
+    if (useLiquidGlass) {
+      if (dark) ClawMorphMenuDefaults.LiquidScrimAlphaDark else ClawMorphMenuDefaults.LiquidScrimAlphaLight
+    } else {
+      0f
+    }
   val drawSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-    remember(surfaceFill, surfaceTintAlpha) {
-      { drawRect(surfaceFill.copy(alpha = surfaceTintAlpha)) }
+    remember(surfaceFill, surfaceTintAlpha, liquidScrimAlpha) {
+      {
+        drawRect(surfaceFill.copy(alpha = surfaceTintAlpha))
+        if (liquidScrimAlpha > 0f) {
+          drawRect(androidx.compose.ui.graphics.Color.White.copy(alpha = liquidScrimAlpha))
+        }
+      }
     }
   val canvasColor = colors.canvas
   val hazeStyle =
@@ -703,6 +729,7 @@ private fun ClawMorphMenuGlass(
                 .hazeBlur(
                   input = HazeInput.Sources(hazeSource, selection = HazeSourceSelection.All),
                   style = hazeStyle,
+                  performanceMode = HazePerformanceMode.Quality,
                 )
             } else {
               // The same material the other glass menus use: blurred backdrop +

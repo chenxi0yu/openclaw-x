@@ -257,6 +257,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -1080,14 +1081,17 @@ internal fun ChatScreen(
   // morphing glass is a sibling of the header. The trigger carries the capsule's
   // bounds and the glide, so ChatHeader just applies `modifier`.
   val actionsMenu = rememberClawMorphMenuState()
+  // Top-bar actions and message long-press menus share this host, so both use
+  // the same liquid-glass material as the attachment card.
+  actionsMenu.liquidGlass = true
   val actionsTrigger = rememberClawMorphTrigger(actionsMenu)
   // The simple bar's ＋ owns a second morph surface: its primary card is the
   // shared glass morph, and drilling adds a nested panel the shared surface
   // cannot express (it draws exactly one shape).
   val simpleComposerMenu = remember { SimpleComposerMenuState() }
-  // Haze on the transcript: the panel reads as a white sheet (the look the
-  // design settled on) instead of the darker backdrop shader.
-  simpleComposerMenu.morph.haze = chatHazeState
+  // Attachment cards share the header capsule's full-pane liquid-glass source.
+  simpleComposerMenu.morph.haze = null
+  simpleComposerMenu.morph.liquidGlass = true
   // One text-selection owner per session: a quote/selection cannot leak across sessions.
   val textSelection = remember(sessionKey) { ChatTextSelectionController() }
   var composerFocusRequest by remember(composerOwner) { mutableIntStateOf(0) }
@@ -1457,7 +1461,7 @@ internal fun ChatScreen(
         SimpleComposerMenuOverlay(
           state = simpleComposerMenu,
           backdrop = chatBackdrop,
-          hazeState = chatHazeState,
+          hazeState = null,
         )
         SimpleComposerFullScreenEditor(
           visible = simpleEditorOpen,
@@ -4908,6 +4912,12 @@ private fun ChatComposer(
   val latestThinkingEnabled = rememberUpdatedState(thinkingSupported && thinkingLevelEnabled)
   val latestSelectedModelRef = rememberUpdatedState(selectedModelRef)
   val latestThinkingLevel = rememberUpdatedState(thinkingLevel)
+  val simpleMenuTintAlpha =
+    if (ClawTheme.colors.canvas.luminance() < 0.5f) {
+      ClawMorphMenuDefaults.LiquidTintAlphaDark
+    } else {
+      ClawMorphMenuDefaults.LiquidTintAlphaLight
+    }
   val openSimpleMenu: () -> Unit = {
     if (!simpleMenu.morph.expanded) {
       simpleMenu.prepareOpen()
@@ -4916,6 +4926,7 @@ private fun ChatComposer(
       simpleMenuTrigger.open(
         origin = TransformOrigin(0f, 1f),
         panelWidth = SimpleComposerMenuPanelWidth,
+        tintAlpha = simpleMenuTintAlpha,
       ) {
         SimpleComposerMenuPrimaryContent(
           state = simpleMenu,

@@ -35,11 +35,12 @@ class ChatTimelineTest {
     val timeline = buildChatTimeline(messages, 0, emptyList(), null)
 
     assertEquals(
-      listOf("message:assistant-after", "completed-tools:call", "message:assistant-before"),
+      listOf("message:assistant-after", "steps:completed-tools:call", "message:assistant-before"),
       timeline.items.map(::chatTimelineItemKey),
     )
-    val group = timeline.items.filterIsInstance<ChatTimelineItem.CompletedTools>().single()
-    assertEquals(listOf(ChatToolActivity("call-1", "read", "path: README.md", "contents", false)), group.tools)
+    val group = timeline.items.filterIsInstance<ChatTimelineItem.CollapsedSteps>().single()
+    val tools = group.steps.filterIsInstance<ChatTimelineItem.CompletedTools>().single()
+    assertEquals(listOf(ChatToolActivity("call-1", "read", "path: README.md", "contents", false)), tools.tools)
   }
 
   @Test
@@ -150,7 +151,7 @@ class ChatTimelineTest {
         streamingAssistantText = null,
       )
 
-    assertEquals(listOf("thinking:live-waiting", "message:user-1"), timeline.items.map(::chatTimelineItemKey))
+    assertEquals(listOf("steps:thinking:live-waiting", "message:user-1"), timeline.items.map(::chatTimelineItemKey))
     assertEquals(1, timeline.readAnchorIndex)
     assertEquals(0, timeline.latestContentIndex)
     assertEquals("user-1", timeline.latestUserMessageId)
@@ -176,7 +177,7 @@ class ChatTimelineTest {
       )
 
     assertEquals(
-      listOf("stream", "tools", "message:user-1", "message:assistant-1"),
+      listOf("stream", "steps:tools", "message:user-1", "message:assistant-1"),
       timeline.items.map(::chatTimelineItemKey),
     )
     assertEquals(2, timeline.readAnchorIndex)
@@ -216,10 +217,9 @@ class ChatTimelineTest {
     assertEquals(
       listOf(
         "stream:live:1",
-        "thinking:live-thinking:1",
-        "tools:tool-1",
+        "steps:tools:tool-1",
         "stream",
-        "thinking:live-current",
+        "steps:thinking:live-current",
         "message:user-1",
       ),
       timeline.items.map(::chatTimelineItemKey),
@@ -270,13 +270,15 @@ class ChatTimelineTest {
     // block must still render thinking -> tool -> thinking interleaved; the
     // persisted copies are hidden, not stacked as a separate tools block.
     assertEquals(
-      listOf(
-        "thinking:live-thinking:1",
-        "tools:tool-1",
-        "thinking:live-current",
-        "message:user-1",
-      ),
+      listOf("steps:thinking:live-current", "message:user-1"),
       timeline.items.map(::chatTimelineItemKey),
+    )
+    // The live block keeps the real interleaving: frozen reasoning -> tool ->
+    // current reasoning, instead of stacking every tool above every thought.
+    val group = timeline.items.filterIsInstance<ChatTimelineItem.CollapsedSteps>().single()
+    assertEquals(
+      listOf("thinking:live-current", "tools:tool-1", "thinking:live-thinking:1"),
+      group.steps.map(::chatTimelineItemKey),
     )
     assertTrue(timeline.items.none { it is ChatTimelineItem.CompletedTools })
   }
@@ -835,6 +837,84 @@ class ChatTimelineTest {
       ),
       folded.map(::chatTimelineItemKey),
     )
+  }
+
+  @Test
+  fun aLearnedSkillBannerDoesNotSplitTheChainFold() {
+    fun tool(id: String) =
+      ChatTimelineItem.CompletedTools(
+        key = id,
+        tools = listOf(ChatToolActivity(id, "exec", "command: $id", "ok", false)),
+      )
+    val banner = ChatTimelineItem.SkillLearnedNotice("m2:host-hermes-repair", "host-hermes-repair", null)
+    // Newest first: the banner sits inside the chain, as buildTranscriptTimeline
+    // places it just above the tool group that created the skill.
+    val items =
+      listOf(
+        ChatTimelineItem.Message(textMessage("a1", "assistant", "done")),
+        tool("s2"),
+        banner,
+        tool("s1"),
+        ChatTimelineItem.Thinking(text = "thought", key = "t1"),
+        ChatTimelineItem.Message(textMessage("u1", "user", "go")),
+      )
+
+    val folded = foldFinishedChainSteps(items)
+
+    assertEquals(
+      listOf(
+        "message:a1",
+        "skill-learned:m2:host-hermes-repair",
+        "steps:thinking:t1",
+        "message:u1",
+      ),
+      folded.map(::chatTimelineItemKey),
+    )
+    val group = folded.filterIsInstance<ChatTimelineItem.CollapsedSteps>().single()
+    assertEquals(
+      listOf("thinking:t1", "completed-tools:s1", "completed-tools:s2"),
+      group.steps.map(::chatTimelineItemKey),
+    )
+  }
+
+  @Test
+  fun duplicateSkillCreateCallsInOneMessageEmitOneBanner() {
+    fun skillCreate(id: String) =
+      ChatMessageContent(
+        type = "toolCall",
+        toolActivity =
+          ChatToolActivity(
+            toolCallId = id,
+            name = "skill_workshop",
+            detail = null,
+            result = null,
+            isError = false,
+            arguments =
+              buildJsonObject {
+                put("action", "create")
+                put("name", "host-hermes-repair")
+              },
+          ),
+      )
+    val messages =
+      listOf(
+        ChatMessage(
+          id = "u1",
+          role = "user",
+          content = listOf(ChatMessageContent(type = "text", text = "go")),
+          timestampMs = null,
+        ),
+        ChatMessage(
+          id = "m1",
+          role = "assistant",
+          content = listOf(skillCreate("call-1"), skillCreate("call-2")),
+          timestampMs = null,
+        ),
+      )
+
+    val timeline = buildChatTimeline(messages, 0, emptyList(), null)
+
+    assertEquals(1, timeline.items.count { it is ChatTimelineItem.SkillLearnedNotice })
   }
 
   @Test

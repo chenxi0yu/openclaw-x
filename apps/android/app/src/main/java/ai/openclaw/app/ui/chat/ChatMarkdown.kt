@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.takeOrElse
@@ -673,6 +674,9 @@ private fun RenderInlineMarkdownRange(
   )
 }
 
+private const val INLINE_MATH_MAX_HEIGHT_EM = 2f
+private val InlineMathLineGap = 2.dp
+
 /**
  * One text run that may contain inline formulas. The marked-up text is copied
  * around each formula so bold, inline code, and links survive; a formula the TeX
@@ -719,9 +723,28 @@ private fun RenderChatInlineText(
   val density = LocalDensity.current
   val maxWidthPx = mathMaxWidth?.let { with(density) { it.toPx() } }
   val mathSize = style.fontSize.takeOrElse { 16.sp }
+  val mathHeightCapPx = with(density) { mathSize.toPx() } * INLINE_MATH_MAX_HEIGHT_EM
   val layouts = mathSegments.map { segment -> rememberInlineChatMath(segment.latex, mathSize, textColor) }
   val resolved = mathSegments.mapIndexedNotNull { index, segment -> layouts[index]?.let { segment.latex to it } }.toMap()
-  val inlineContent = resolved.mapValues { (_, layout) -> layout.asInlineMathContent(maxWidthPx) }
+  val inlineContent =
+    resolved.mapValues { (_, layout) ->
+      layout.asInlineMathContent(maxWidthPx = maxWidthPx, maxHeightPx = mathHeightCapPx)
+    }
+  // A fraction is taller than the surrounding line box. Cap the formula and grow
+  // only this run's line height, so tall inline TeX cannot paint over neighbours.
+  val formulaHeightPx = resolved.values.maxOfOrNull { it.heightPx.toFloat().coerceAtMost(mathHeightCapPx) }
+  val mathStyle =
+    if (formulaHeightPx == null) {
+      style
+    } else {
+      with(density) {
+        val currentLineHeight = if (style.lineHeight == TextUnit.Unspecified) 0f else style.lineHeight.toPx()
+        style.copy(
+          lineHeight =
+            maxOf(currentLineHeight, formulaHeightPx + InlineMathLineGap.toPx()).toSp(),
+        )
+      }
+    }
   val literal =
     buildAnnotatedString {
       segments.forEach { segment ->
@@ -746,7 +769,7 @@ private fun RenderChatInlineText(
 
   Text(
     text = literal,
-    style = style,
+    style = mathStyle,
     color = textColor,
     inlineContent = inlineContent,
     modifier = targetModifier,
@@ -762,14 +785,12 @@ private fun RenderChatInlineText(
  * instead of spilling into its neighbour.
  */
 @Composable
-private fun ChatMathLayout.asInlineMathContent(maxWidthPx: Float? = null): InlineTextContent {
+private fun ChatMathLayout.asInlineMathContent(
+  maxWidthPx: Float? = null,
+  maxHeightPx: Float? = null,
+): InlineTextContent {
   val density = LocalDensity.current
-  val scale =
-    if (maxWidthPx != null && maxWidthPx > 0f && widthPx > maxWidthPx) {
-      (maxWidthPx / widthPx).coerceIn(0.1f, 1f)
-    } else {
-      1f
-    }
+  val scale = inlineChatMathScale(widthPx, heightPx, maxWidthPx, maxHeightPx)
   val width = with(density) { (widthPx * scale).toDp().toSp() }
   val height = with(density) { (heightPx * scale).toDp().toSp() }
   return InlineTextContent(
@@ -781,6 +802,33 @@ private fun ChatMathLayout.asInlineMathContent(maxWidthPx: Float? = null): Inlin
   ) {
     ChatMathCanvas(this@asInlineMathContent, scale = scale)
   }
+}
+
+/**
+ * A single formula fit inside both the available cell width and the inline line
+ * height. Tall fractions shrink as a whole instead of spilling into the lines
+ * above and below.
+ */
+internal fun inlineChatMathScale(
+  widthPx: Int,
+  heightPx: Int,
+  maxWidthPx: Float?,
+  maxHeightPx: Float?,
+): Float {
+  if (widthPx <= 0 || heightPx <= 0) return 1f
+  val widthScale =
+    if (maxWidthPx != null && maxWidthPx > 0f && widthPx > maxWidthPx) {
+      maxWidthPx / widthPx
+    } else {
+      1f
+    }
+  val heightScale =
+    if (maxHeightPx != null && maxHeightPx > 0f && heightPx > maxHeightPx) {
+      maxHeightPx / heightPx
+    } else {
+      1f
+    }
+  return minOf(widthScale, heightScale).coerceIn(0.1f, 1f)
 }
 
 @Composable

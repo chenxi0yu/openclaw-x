@@ -623,13 +623,31 @@ internal fun foldFinishedChainSteps(
       index++
       continue
     }
+    // A learned-skill banner is process output, not a chain break: folding
+    // across it keeps one turn in one block. The banner itself stays visible
+    // between the block and the answer, where it belongs as a turn result.
     var end = index + 1
-    while (end < foldLimit && items[end].isStepRow()) end++
+    val notices = mutableListOf<ChatTimelineItem>()
+    while (end < foldLimit) {
+      val row = items[end]
+      if (row.isStepRow()) {
+        end++
+        continue
+      }
+      if (row is ChatTimelineItem.SkillLearnedNotice) {
+        notices.add(row)
+        end++
+        continue
+      }
+      break
+    }
+    val chain = items.subList(index + 1, end)
+    val steps = chain.filter { it.isStepRow() }.reversed()
     // reverseLayout renders higher indices further up, so the answer goes in
-    // first and the fold rides above it.
+    // first, the notices settle just above it, and the fold rides on top.
     folded.add(item)
-    if (end - index - 1 >= CHAT_STEP_FOLD_MIN) {
-      val steps = items.subList(index + 1, end).reversed()
+    if (steps.size >= CHAT_STEP_FOLD_MIN) {
+      folded.addAll(notices)
       folded.add(
         ChatTimelineItem.CollapsedSteps(
           key = "steps:${chatTimelineItemKey(steps.first())}",
@@ -637,7 +655,7 @@ internal fun foldFinishedChainSteps(
         ),
       )
     } else {
-      folded.addAll(items.subList(index + 1, end))
+      folded.addAll(chain)
     }
     index = end
   }
@@ -728,10 +746,25 @@ private fun groupLiveProcessRows(
       index++
       continue
     }
+    // Same rule as the finished-turn fold: a learned-skill banner belongs to
+    // the chain it interrupts, not between two half-chains.
     var end = index + 1
-    while (end < currentTurn.size && currentTurn[end].isStepRow()) end++
+    val notices = mutableListOf<ChatTimelineItem>()
+    while (end < currentTurn.size) {
+      val row = currentTurn[end]
+      if (row.isStepRow()) {
+        end++
+        continue
+      }
+      if (row is ChatTimelineItem.SkillLearnedNotice) {
+        notices.add(row)
+        end++
+        continue
+      }
+      break
+    }
     val live = index == 0
-    val steps = currentTurn.subList(index, end).reversed()
+    val steps = currentTurn.subList(index, end).filter { it.isStepRow() }.reversed()
     grouped.add(
       ChatTimelineItem.CollapsedSteps(
         key = "steps:${chatTimelineItemKey(steps.first())}",
@@ -740,6 +773,7 @@ private fun groupLiveProcessRows(
         visibleLimit = maxRows.coerceAtLeast(1).takeIf { live },
       ),
     )
+    grouped.addAll(notices)
     index = end
   }
   return buildList {
@@ -840,18 +874,22 @@ private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimel
       var completedToolsKey: String? = null
       var completedToolsTurnBoundary = false
       var pendingTurnBoundary = false
+      // One banner per skill: two create calls for the same name in one message
+      // would otherwise share a list key and crash the transcript.
+      val emittedNoticeKeys = HashSet<String>()
+
+      fun addSkillLearnedNotices(messageKey: String, tools: List<ChatToolActivity>) {
+        tools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
+          val key = "$messageKey:${notice.proposalId ?: notice.skillName}"
+          if (emittedNoticeKeys.add(key)) {
+            add(ChatTimelineItem.SkillLearnedNotice(key, notice.skillName, notice.proposalId))
+          }
+        }
+      }
 
       fun flushCompletedTools() {
         if (completedTools.isEmpty()) return
-        completedTools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
-          add(
-            ChatTimelineItem.SkillLearnedNotice(
-              key = "${checkNotNull(completedToolsKey)}:${notice.proposalId ?: notice.skillName}",
-              skillName = notice.skillName,
-              proposalId = notice.proposalId,
-            ),
-          )
-        }
+        addSkillLearnedNotices(checkNotNull(completedToolsKey), completedTools)
         add(ChatTimelineItem.CompletedTools(checkNotNull(completedToolsKey), coalesceToolActivity(completedTools), completedToolsTurnBoundary))
         completedTools.clear()
         completedToolsKey = null
@@ -877,9 +915,7 @@ private fun buildTranscriptTimeline(messages: List<ChatMessage>): List<ChatTimel
           completedTools.addAll(tools)
         } else {
           flushCompletedTools()
-          tools.mapNotNull { it.skillLearnedNotice() }.forEach { notice ->
-            add(ChatTimelineItem.SkillLearnedNotice("$key:${notice.proposalId ?: notice.skillName}", notice.skillName, notice.proposalId))
-          }
+          addSkillLearnedNotices(key, tools)
           val classified = classifyTranscriptMessage(message, index)
           val reasoningRow = classified?.reasoningOnlyRow()
           if (reasoningRow != null) {

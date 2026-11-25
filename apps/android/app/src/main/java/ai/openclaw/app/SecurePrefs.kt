@@ -153,7 +153,6 @@ class SecurePrefs(
     // launch. The mirror owns its repository, so there is no user-editable URL.
     private const val appUpdateSourceKey = "appUpdate.source"
     private const val appUpdateAutoCheckKey = "appUpdate.autoCheck"
-    private const val releaseIntroSeenVersionKey = "releaseIntro.seenVersion"
     private val appearanceSyncKeys = setOf("ui.theme", "ui.themeMode", "ui.accent")
     private const val maxChatModelRecents = 5
     private const val gatewayCustomHeadersKeyPrefix = "gateway.customHeaders."
@@ -446,17 +445,6 @@ class SecurePrefs(
   fun setAppUpdateAutoCheck(enabled: Boolean) {
     plainPrefs.edit { putBoolean(appUpdateAutoCheckKey, enabled) }
     _appUpdateAutoCheck.value = enabled
-  }
-
-  // The release intro card shows once per installed version; the stored value is
-  // the last version the operator acknowledged.
-  private val _releaseIntroSeenVersion =
-    MutableStateFlow(plainPrefs.getString(releaseIntroSeenVersionKey, null))
-  val releaseIntroSeenVersion: StateFlow<String?> = _releaseIntroSeenVersion
-
-  fun setReleaseIntroSeenVersion(version: String) {
-    plainPrefs.edit { putString(releaseIntroSeenVersionKey, version) }
-    _releaseIntroSeenVersion.value = version
   }
 
   private var pendingAppearancePreferences: List<PendingAppearancePreference> = loadPendingAppearancePreferences()

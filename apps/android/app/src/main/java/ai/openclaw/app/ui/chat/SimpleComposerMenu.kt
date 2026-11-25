@@ -81,6 +81,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -448,7 +449,8 @@ private fun Modifier.simpleMenuGlass(
 ): Modifier {
   val colors = ClawTheme.colors
   val fill = if (dark) colors.surfaceRaised else Color.White
-  val tintAlpha = if (dark) ClawGlassMenuDefaults.TintAlphaDark else ClawGlassMenuDefaults.TintAlphaLight
+  val tintAlpha =
+    if (dark) ClawMorphMenuDefaults.LiquidTintAlphaDark else ClawMorphMenuDefaults.LiquidTintAlphaLight
   val canvas = colors.canvas
   val hazeStyle =
     remember(dark, fill, tintAlpha, canvas) {
@@ -471,7 +473,11 @@ private fun Modifier.simpleMenuGlass(
     return this
       .clip(shape)
       .background(fill.copy(alpha = tintAlpha))
-      .hazeBlur(HazeInput.Sources(hazeState, HazeSourceSelection.All), hazeStyle)
+      .hazeBlur(
+        HazeInput.Sources(hazeState, HazeSourceSelection.All),
+        hazeStyle,
+        performanceMode = HazePerformanceMode.Quality,
+      )
       .clawGlassEdge(cornerRadius = ClawMorphMenuDefaults.CornerRadius, dark = dark)
   }
   val withSurface =
@@ -485,12 +491,19 @@ private fun Modifier.simpleMenuGlass(
         remember {
           {
             vibrancy()
-            blur(ClawGlassMenuDefaults.BlurRadius.toPx())
-            lens(8.dp.toPx(), 24.dp.toPx())
+            blur(ClawMorphMenuDefaults.LiquidOpenBlur.toPx())
+            lens(8.dp.toPx(), 24.dp.toPx(), chromaticAberration = true)
           }
         }
+      val scrimAlpha =
+        if (dark) ClawMorphMenuDefaults.LiquidScrimAlphaDark else ClawMorphMenuDefaults.LiquidScrimAlphaLight
       val surface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-        remember(fill, tintAlpha) { { drawRect(fill.copy(alpha = tintAlpha)) } }
+        remember(fill, tintAlpha, scrimAlpha) {
+          {
+            drawRect(fill.copy(alpha = tintAlpha))
+            drawRect(Color.White.copy(alpha = scrimAlpha))
+          }
+        }
       drawBackdrop(
         backdrop = backdrop,
         shape = shapeLambda,

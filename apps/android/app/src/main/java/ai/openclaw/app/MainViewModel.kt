@@ -1275,24 +1275,6 @@ class MainViewModel private constructor(
   val chatLiveTalkVisible: StateFlow<Boolean> = prefs.chatLiveTalkVisible
   val chatVoiceInputVisible: StateFlow<Boolean> = prefs.chatVoiceInputVisible
   val composerBarStyle: StateFlow<ComposerBarStyle> = prefs.composerBarStyle
-  val releaseIntroSeenVersion: StateFlow<String?> = prefs.releaseIntroSeenVersion
-
-  // One-shot: the release intro's "马上体验" lands on 外观 › 输入栏. The Appearance
-  // screen owns that sub-page, so it consumes this request itself.
-  private val composerBarSettingsRequestState = MutableStateFlow(false)
-  internal val composerBarSettingsRequest: StateFlow<Boolean> get() = composerBarSettingsRequestState
-
-  fun requestComposerBarSettings() {
-    composerBarSettingsRequestState.value = true
-  }
-
-  internal fun clearComposerBarSettingsRequest() {
-    composerBarSettingsRequestState.value = false
-  }
-
-  fun markReleaseIntroSeen(version: String = BuildConfig.VERSION_NAME) {
-    prefs.setReleaseIntroSeenVersion(version)
-  }
 
   fun setChatLiveTalkVisible(enabled: Boolean) {
     prefs.setChatLiveTalkVisible(enabled)

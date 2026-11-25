@@ -79,7 +79,6 @@ internal fun Modifier.clawTopBarGlass(hazeState: HazeState?): Modifier {
             // toward the top so the boundary remains visible without a hard line.
             startIntensity = 1f,
             endIntensity = 0f,
-            preferPerformance = false,
           ),
         )
       }

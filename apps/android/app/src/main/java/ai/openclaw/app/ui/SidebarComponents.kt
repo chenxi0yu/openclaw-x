@@ -6,6 +6,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawGlassMenuDefaults
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
+import ai.openclaw.app.ui.design.clawLiquidGlassMaterial
 import ai.openclaw.app.ui.design.clawMorphTrigger
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.sessionColor
@@ -30,18 +31,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,7 +60,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -69,6 +74,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -77,11 +83,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import kotlin.math.abs
@@ -96,6 +104,8 @@ import top.yukonga.miuix.kmp.icon.extended.Report as MiuixReport
 import top.yukonga.miuix.kmp.icon.extended.Search as MiuixSearch
 import top.yukonga.miuix.kmp.icon.extended.Timer as MiuixTimer
 
+internal val SidebarControlHeight = 40.dp
+
 @Composable
 internal fun sidebarSearchLabel(): String = nativeString("Search sessions")
 
@@ -105,46 +115,83 @@ internal fun SidebarSearchField(
   onQueryChange: (String) -> Unit,
   palette: SidebarPalette,
   modifier: Modifier = Modifier,
+  backdrop: Backdrop? = null,
 ) {
-  OutlinedTextField(
-    value = query,
-    onValueChange = onQueryChange,
-    modifier = modifier.fillMaxWidth().testTag("sidebar-search"),
-    singleLine = true,
-    label = { Text(sidebarSearchLabel()) },
-    leadingIcon = {
-      Icon(
-        imageVector = MiuixIcons.Medium.MiuixSearch,
-        contentDescription = null,
-      )
-    },
-    trailingIcon = {
-      if (query.isNotEmpty()) {
-        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
+  val colors = ClawTheme.colors
+  val dark = colors.canvas.luminance() < 0.5f
+  val shape = remember { RoundedCornerShape(percent = 50) }
+  val keyboard = LocalSoftwareKeyboardController.current
+  Box(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .height(SidebarControlHeight)
+        .clip(shape)
+        .then(
+          if (backdrop != null) {
+            Modifier.clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp)
+          } else {
+            Modifier.background(palette.elevated)
+          },
+        ).padding(horizontal = 14.dp),
+    contentAlignment = Alignment.CenterStart,
+  ) {
+    BasicTextField(
+      value = query,
+      onValueChange = onQueryChange,
+      modifier = modifier.fillMaxWidth().testTag("sidebar-search"),
+      singleLine = true,
+      textStyle = ClawTheme.type.body.copy(fontSize = 15.sp, color = palette.text),
+      cursorBrush = SolidColor(palette.text),
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+      decorationBox = { innerTextField ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Icon(
-            imageVector = MiuixIcons.Medium.MiuixClose,
-            contentDescription = nativeString("Clear session search"),
+            imageVector = MiuixIcons.Medium.MiuixSearch,
+            contentDescription = null,
+            tint = palette.muted,
+            modifier = Modifier.size(20.dp),
           )
+          Box(
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+          ) {
+            if (query.isEmpty()) {
+              Text(
+                text = sidebarSearchLabel(),
+                style = ClawTheme.type.body.copy(fontSize = 15.sp),
+                color = palette.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            innerTextField()
+          }
+          if (query.isNotEmpty()) {
+            Box(
+              modifier =
+                Modifier
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .clickable(role = Role.Button) { onQueryChange("") },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = MiuixIcons.Medium.MiuixClose,
+                contentDescription = nativeString("Clear session search"),
+                tint = palette.muted,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
         }
-      }
-    },
-    colors =
-      OutlinedTextFieldDefaults.colors(
-        focusedTextColor = palette.text,
-        unfocusedTextColor = palette.text,
-        focusedContainerColor = palette.elevated,
-        unfocusedContainerColor = palette.elevated,
-        cursorColor = palette.text,
-        focusedBorderColor = ClawTheme.colors.primary,
-        unfocusedBorderColor = palette.hairline,
-        focusedLabelColor = palette.text,
-        unfocusedLabelColor = palette.muted,
-        focusedLeadingIconColor = palette.text,
-        unfocusedLeadingIconColor = palette.muted,
-        focusedTrailingIconColor = palette.text,
-        unfocusedTrailingIconColor = palette.muted,
-      ),
-  )
+      },
+    )
+  }
 }
 
 @Composable

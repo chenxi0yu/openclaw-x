@@ -45,7 +45,6 @@ import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
 import ai.openclaw.app.ui.design.ClawTopBarContentHeight
 import ai.openclaw.app.ui.design.LocalClawHapticsEnabled
-import ai.openclaw.app.ui.design.LucideComposerBarIcon
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.SIDEBAR_HANDOFF_MS
 import ai.openclaw.app.ui.design.agentAvatarSource
@@ -212,32 +211,7 @@ fun ShellScreen(
       var conversationScreenWasActive by rememberSaveable { mutableStateOf(false) }
       val pendingTrust by viewModel.pendingGatewayTrust.collectAsState()
       val pendingAppUpdate by viewModel.pendingAppUpdate.collectAsState()
-      // Release intro: one card per installed version, acknowledged by its own
-      // buttons. Kept composed after dismissal so the exit spring can play.
-      var releaseIntroVisible by rememberSaveable { mutableStateOf(false) }
-      LaunchedEffect(Unit) {
-        // Debug builds replay it every launch so the card stays testable; a
-        // shipped build shows it once per installed version. The short hold
-        // lets the shell settle so the slide never runs over startup work.
-        if (BuildConfig.DEBUG || viewModel.releaseIntroSeenVersion.value != BuildConfig.VERSION_NAME) {
-          delay(800)
-          releaseIntroVisible = true
-        }
-      }
-      val releaseIntroPages =
-        remember {
-          listOf(
-            ReleaseUpdatePage(
-              icon = LucideComposerBarIcon,
-              // Same tile colour as the Appearance row this update points at.
-              tint = settingsRouteTint(SettingsRoute.Appearance),
-              title = "输入栏焕新",
-              body =
-                "输入栏新增「简约」样式：独立的 ＋ 圆钮与玻璃胶囊会随输入自动增高，多行时可展开全屏书写。\n\n在 设置 › 外观 › 显示 › 输入栏 中切换样式，也可以随时切回「经典」。",
-            ),
-          )
-        }
-      // One launch-time update check, gated on the user's auto-check preference.
+            // One launch-time update check, gated on the user's auto-check preference.
       // Reads the live pref at execution so a first-frame composition order can't
       // skip it; keyed on Unit so toggling the switch later never re-fires it.
       LaunchedEffect(Unit) {
@@ -585,31 +559,10 @@ fun ShellScreen(
 
           pendingAppUpdate?.let { release ->
             // Shown shell-wide so a launch-time update prompt survives tab navigation.
-            AppUpdateDialog(release = release, onDismiss = viewModel::dismissAppUpdate)
+            AppUpdateSheet(release = release, onDismiss = viewModel::dismissAppUpdate)
           }
 
-          // Sits above the shell so the intro survives whichever tab the app
-          // restored, and yields to the trust/update prompts instead of stacking.
-          ReleaseUpdateSheet(
-            visible =
-              releaseIntroVisible &&
-                !commandOpen &&
-                pendingTrust == null &&
-                pendingAppUpdate == null,
-            version = BuildConfig.VERSION_NAME,
-            pages = releaseIntroPages,
-            onDismiss = {
-              releaseIntroVisible = false
-              viewModel.markReleaseIntroSeen()
-            },
-            onFinish = {
-              releaseIntroVisible = false
-              viewModel.markReleaseIntroSeen()
-              viewModel.requestComposerBarSettings()
-              nav.openSettingsRoute(SettingsRoute.Appearance)
-            },
-          )
-        }
+                  }
       }
     }
   }

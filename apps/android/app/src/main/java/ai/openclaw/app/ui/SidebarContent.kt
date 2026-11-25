@@ -18,28 +18,44 @@ import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.ProviderBrandIcon
+import ai.openclaw.app.ui.design.clawBackdropBottomBar
+import ai.openclaw.app.ui.design.clawBackdropTopBar
+import ai.openclaw.app.ui.design.clawLiquidGlassMaterial
+import ai.openclaw.app.ui.design.clawPressDrag
 import ai.openclaw.app.ui.design.clawSelectionTravel
+import ai.openclaw.app.ui.design.rememberClawBackdrop
+import ai.openclaw.app.ui.design.rememberClawHaptics
+import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -82,18 +99,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
@@ -101,6 +124,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -208,6 +233,8 @@ private val Int.sign: Int
     }
 
 private const val SIDEBAR_SESSION_LIMIT = 12
+private val SidebarTopControlsHeight = SidebarControlHeight + 16.dp
+private val SidebarBottomBarHeight = SidebarControlHeight + 20.dp
 
 internal data class SidebarSessionPresentation(
   val recentSections: List<SessionSection>,
@@ -467,6 +494,17 @@ internal fun OpenClawSidebar(
   val scope = rememberCoroutineScope()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val scrollState = rememberScrollState()
+  val barBackdrop = rememberClawBackdrop()
+  val keyboard = LocalSoftwareKeyboardController.current
+  val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  val topBarHeight = statusBarHeight + SidebarTopControlsHeight
+  val chromeThresholdPx = with(LocalDensity.current) { 8.dp.toPx() }
+  val chromeAlpha by
+    animateFloatAsState(
+      targetValue = if (scrollState.value > chromeThresholdPx) 1f else 0f,
+      animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
+      label = "sidebar top chrome",
+    )
   val rowHost = remember { SidebarRowHost() }
   val agentPicker = agentPickerState(agents, selectedAgentId)
   val storedGroups by viewModel.sessionCustomGroups.collectAsState()
@@ -479,13 +517,15 @@ internal fun OpenClawSidebar(
   val pageOrder by viewModel.sidebarPageOrder.collectAsState()
   val visiblePageIds by viewModel.sidebarVisiblePages.collectAsState()
   var query by rememberSaveable { mutableStateOf("") }
-  var searchVisible by rememberSaveable { mutableStateOf(false) }
   val searchFocus = remember { FocusRequester() }
   var searchFocused by remember { mutableStateOf(false) }
-  val restoreSearchFocus = searchVisible && searchFocused && !showCloseButton
+  val restoreSearchFocus = searchFocused && !showCloseButton
   LaunchedEffect(showCloseButton) {
     // Only the previously focused field may reclaim focus after moving out of the modal host.
     if (restoreSearchFocus) searchFocus.requestFocus()
+  }
+  LaunchedEffect(searchFocused) {
+    if (searchFocused) keyboard?.show()
   }
   var pagesExpanded by rememberSaveable { mutableStateOf(true) }
   var pagesMenuMode by rememberSaveable { mutableStateOf(SidebarPagesMenuMode.Closed) }
@@ -523,7 +563,6 @@ internal fun OpenClawSidebar(
   val recentSections = recentPresentation.recentSections
   val orderedPages = orderedSidebarDestinations(pageOrder)
   val visiblePageIdSet = visiblePageIds.toSet()
-  val connectionLabel = gatewayStatusLabel(connection)
   val setSessionPinned: (String, String?, Boolean) -> Unit = { key, ownerAgentId, pinned ->
     scope.launch {
       viewModel.patchChatSession(key = key, ownerAgentId = ownerAgentId, pinned = pinned)
@@ -599,106 +638,39 @@ internal fun OpenClawSidebar(
       recentFirst = true,
     )
 
-  Column(
+  Box(
     modifier =
       Modifier
         .fillMaxSize()
         .background(palette.background)
-        .windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .windowInsetsPadding(
+          WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+        ),
   ) {
-    // The compact search field is opt-in from the header, matching the web sidebar.
-    Row(
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    // Bars sample this stable content layer as siblings; they never sample themselves.
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .layerBackdrop(barBackdrop)
+          .background(palette.background),
     ) {
-      if (agentPicker.selected != null) {
-        AgentPicker(
-          state = agentPicker,
-          onSelectAgent = onSelectAgent,
-          modifier = Modifier.weight(1f),
-        )
-      } else {
-        OpenClawMascot(modifier = Modifier.size(28.dp))
-        Text(
-          text = "OpenClaw",
-          modifier = Modifier.weight(1f),
-          style = ClawTheme.type.title.copy(fontSize = 18.sp, lineHeight = 22.sp),
-          color = palette.text,
-          maxLines = 1,
-        )
-      }
-      IconButton(
-        onClick = {
-          if (searchVisible) query = ""
-          searchVisible = !searchVisible
-        },
-        modifier = Modifier.size(48.dp).testTag("sidebar-search-toggle"),
-      ) {
-        Icon(
-          imageVector = MiuixIcons.Medium.MiuixSearch,
-          contentDescription = nativeString(if (searchVisible) "Hide search" else "Search sessions"),
-          tint = palette.text,
-          modifier = Modifier.size(20.dp),
-        )
-      }
-      IconButton(
-        onClick = onNewSession,
-        enabled = !sessionCreating,
-        modifier =
-          Modifier.size(48.dp).semantics {
-            contentDescription = nativeString("New session")
-            if (sessionCreating) stateDescription = nativeString("Loading")
-          },
-      ) {
-        if (sessionCreating) {
-          CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = palette.text)
-        } else {
-          Icon(
-            imageVector = MiuixIcons.Medium.MiuixAdd,
-            contentDescription = null,
-            tint = palette.text,
-            modifier = Modifier.size(22.dp),
-          )
-        }
-      }
-      if (showCloseButton) {
-        IconButton(onClick = onClose, modifier = Modifier.size(48.dp).testTag("sidebar-close")) {
-          Icon(
-            imageVector = MiuixIcons.Medium.MiuixClose,
-            contentDescription = nativeString("Hide Sidebar"),
-            tint = palette.text,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
-    }
-    if (searchVisible) {
-      SidebarSearchField(
-        query = query,
-        onQueryChange = { query = it },
-        palette = palette,
-        modifier =
-          Modifier
-            .padding(top = 4.dp, bottom = 10.dp)
-            .focusRequester(searchFocus)
-            .onFocusChanged { searchFocused = it.isFocused },
-      )
-    }
-
-    // Cancel gesture-bearing rows when changing hosts; keep navigation, search and scroll above it.
-    key(showCloseButton) {
       Column(
         modifier =
           Modifier
-            .weight(1f)
-            .fillMaxWidth()
+            .fillMaxSize()
             .onPlaced {
               // Observe the viewport, never row reorder/drag offsets or the scrolling content.
               rowHost.recordPlacement(rowHostBand, IntRect(it.positionInParent().round(), it.size))
-            }.verticalScroll(scrollState),
+            }.verticalScroll(scrollState)
+            .padding(horizontal = 14.dp)
+            // The reserve scrolls away: row one clears the bar at rest, then slides
+            // beneath it so the progressive blur has real content to sample.
+            .padding(top = topBarHeight, bottom = SidebarBottomBarHeight + 8.dp),
       ) {
+        // Cancel gesture-bearing rows when changing hosts; keep navigation and scroll above it.
+        key(showCloseButton) {
+          Column(modifier = Modifier.fillMaxWidth()) {
         if (searchState.query.isNotEmpty()) {
           SidebarSectionTitle(nativeString("Threads"), palette)
           when (sessionEmptyMode(searchState.query, searchState.loading)) {
@@ -1026,33 +998,27 @@ internal fun OpenClawSidebar(
         }
       }
     }
-    HorizontalDivider(color = palette.hairline)
-    Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp)
-          .semantics(mergeDescendants = true) {
-            stateDescription = connectionLabel
-          }.padding(horizontal = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier
-            .size(8.dp)
-            .clip(CircleShape)
-            .background(if (connection.isConnected) ClawTheme.colors.success else palette.muted)
-            .clearAndSetSemantics {},
-      )
-      Text(
-        text = connectionLabel,
-        style = ClawTheme.type.caption,
-        color = palette.muted,
-        maxLines = 1,
-      )
     }
+  }
+  SidebarTopBar(
+    state = agentPicker,
+    onSelectAgent = onSelectAgent,
+    onNewSession = onNewSession,
+    sessionCreating = sessionCreating,
+    backdrop = barBackdrop,
+    chromeAlpha = chromeAlpha,
+    statusBarHeight = statusBarHeight,
+    modifier = Modifier.align(Alignment.TopCenter),
+  )
+  SidebarBottomBar(
+    query = query,
+    onQueryChange = { query = it },
+    palette = palette,
+    backdrop = barBackdrop,
+    searchFocus = searchFocus,
+    onFocusChanged = { searchFocused = it.isFocused },
+    modifier = Modifier.align(Alignment.BottomCenter),
+  )
     renameSessionTarget?.let { session ->
       SessionTextDialog(
         title = nativeString("Rename thread"),
@@ -1181,6 +1147,188 @@ internal fun OpenClawSidebar(
         },
       )
     }
+  }
+}
+
+@Composable
+private fun SidebarTopBar(
+  state: AgentPickerState,
+  onSelectAgent: (String) -> Unit,
+  onNewSession: () -> Unit,
+  sessionCreating: Boolean,
+  backdrop: Backdrop?,
+  chromeAlpha: Float,
+  statusBarHeight: Dp,
+  modifier: Modifier = Modifier,
+) {
+  val palette = sidebarPalette()
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .height(statusBarHeight + SidebarTopControlsHeight)
+        .clawBackdropTopBar(backdrop),
+  ) {
+    Row(
+      modifier =
+        Modifier
+          .align(Alignment.TopCenter)
+          .fillMaxWidth()
+          .height(statusBarHeight + SidebarTopControlsHeight)
+          .padding(start = 14.dp, top = statusBarHeight + 8.dp, end = 14.dp, bottom = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (state.selected != null) {
+        AgentPicker(
+          state = state,
+          onSelectAgent = onSelectAgent,
+          modifier = Modifier.weight(1f),
+          backdrop = backdrop,
+          chromeAlpha = chromeAlpha,
+        )
+      } else {
+        SidebarAgentFallback(
+          backdrop = backdrop,
+          chromeAlpha = chromeAlpha,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      SidebarGlassIconButton(
+        contentDescription = nativeString("New session"),
+        onClick = onNewSession,
+        enabled = !sessionCreating,
+        backdrop = backdrop,
+        chromeAlpha = chromeAlpha,
+      ) {
+        if (sessionCreating) {
+          CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = palette.text)
+        } else {
+          Icon(
+            imageVector = MiuixIcons.Medium.MiuixAdd,
+            contentDescription = null,
+            tint = palette.text,
+            modifier = Modifier.size(22.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SidebarAgentFallback(
+  backdrop: Backdrop?,
+  chromeAlpha: Float,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ClawTheme.colors
+  val dark = colors.canvas.luminance() < 0.5f
+  val shape = remember { RoundedCornerShape(percent = 50) }
+  Box(modifier = modifier.height(SidebarControlHeight).clip(shape)) {
+    if (backdrop != null) {
+      Box(
+        modifier =
+          Modifier
+            .matchParentSize()
+            .graphicsLayer { alpha = chromeAlpha }
+            .clip(shape)
+            .clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp),
+      )
+    }
+    Row(
+      modifier = Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OpenClawMascot(modifier = Modifier.size(28.dp))
+      Text(
+        text = "OpenClaw",
+        style = ClawTheme.type.title.copy(fontSize = 18.sp, lineHeight = 22.sp),
+        color = colors.text,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SidebarGlassIconButton(
+  contentDescription: String,
+  onClick: () -> Unit,
+  enabled: Boolean,
+  backdrop: Backdrop?,
+  chromeAlpha: Float,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  val colors = ClawTheme.colors
+  val dark = colors.canvas.luminance() < 0.5f
+  val haptics = rememberClawHaptics()
+  val pressDrag = rememberClawPressDrag(glow = dark)
+  val interaction = remember { MutableInteractionSource() }
+  Box(
+    modifier =
+      modifier
+        .clawPressDrag(pressDrag)
+        .size(SidebarControlHeight)
+        .clip(CircleShape)
+        .clickable(
+          enabled = enabled,
+          interactionSource = interaction,
+          indication = null,
+          role = Role.Button,
+        ) {
+          haptics.tap()
+          onClick()
+        }.semantics {
+          role = Role.Button
+          this.contentDescription = contentDescription
+        }.then(if (enabled) pressDrag.modifier.then(pressDrag.gestureModifier) else Modifier),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (backdrop != null) {
+      Box(
+        modifier =
+          Modifier
+            .matchParentSize()
+            .graphicsLayer { alpha = chromeAlpha }
+            .clip(CircleShape)
+            .clawLiquidGlassMaterial(backdrop, dark, CircleShape, blurRadius = 3.dp),
+      )
+    }
+    content()
+  }
+}
+
+@Composable
+private fun SidebarBottomBar(
+  query: String,
+  onQueryChange: (String) -> Unit,
+  palette: SidebarPalette,
+  backdrop: Backdrop?,
+  searchFocus: FocusRequester,
+  onFocusChanged: (FocusState) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .height(SidebarBottomBarHeight)
+        .clawBackdropBottomBar(backdrop),
+  ) {
+    SidebarSearchField(
+      query = query,
+      onQueryChange = onQueryChange,
+      palette = palette,
+      backdrop = backdrop,
+      modifier =
+        Modifier
+          .padding(horizontal = 14.dp, vertical = 10.dp)
+          .focusRequester(searchFocus)
+          .onFocusChanged(onFocusChanged),
+    )
   }
 }
 

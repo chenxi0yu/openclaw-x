@@ -119,15 +119,6 @@ internal fun AppearanceSettingsScreen(
   onBack: () -> Unit,
 ) {
   var composerBarPageOpen by rememberSaveable { mutableStateOf(false) }
-  // Arriving from the release intro's "马上体验": open the composer sub-page
-  // once, then clear the request so Back lands on the overview.
-  val composerBarRequested by viewModel.composerBarSettingsRequest.collectAsState()
-  LaunchedEffect(composerBarRequested) {
-    if (composerBarRequested) {
-      composerBarPageOpen = true
-      viewModel.clearComposerBarSettingsRequest()
-    }
-  }
   AnimatedContent(
     targetState = composerBarPageOpen,
     transitionSpec = { clawPagePush(forward = targetState) },

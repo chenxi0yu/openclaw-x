@@ -8,6 +8,7 @@ import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawMorphMenuState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredWidth
@@ -139,6 +140,9 @@ internal fun SidebarNavigationShell(
         ModalDrawerSheet(
           modifier = Modifier.width(SidebarDrawerMaxWidth),
           drawerContainerColor = ClawTheme.colors.canvas,
+          // The sidebar owns its top inset: its glass bar and content must reach
+          // the status bar instead of starting below a second inset from the sheet.
+          windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
           SidebarMorphSurface(
             modifier = Modifier.requiredWidth(SidebarDrawerMaxWidth).fillMaxHeight(),

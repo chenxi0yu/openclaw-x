@@ -48,7 +48,10 @@ class ChatMarkdownTest {
     assertTrue((collapsed.blocks.single() as ChatMarkdownRenderBlock.CommonMark).node is Paragraph)
     val renderedSummary = buildChatInlineMarkdown(checkNotNull(collapsed.summary))
     assertEquals("Why", renderedSummary.text)
-    assertTrue(renderedSummary.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
+    // `**…**` still marks the range as strong. The visual weight of a disclosure
+    // label comes from the row's own SemiBold Text style, not from this span, so
+    // the span is checked as strong rather than as a specific semi weight.
+    assertTrue(renderedSummary.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
     assertEquals("More", expanded.summary)
     assertEquals(true, expanded.isExpanded)
   }
@@ -279,6 +282,37 @@ class ChatMarkdownTest {
       sameLine,
     )
     assertEquals(listOf(ChatMarkdownSourceBlock.Math("x + y")), ownLine)
+  }
+
+  @Test
+  fun displayMathFenceWithContentOnTheDelimiterLinesIsRendered() {
+    // The fence opens on the line right after prose, exactly as in the report.
+    val source =
+      """
+      验
+      $$\mathbf t=\sigma\mathbf n:\quad
+      \begin{aligned}
+      t_x&=6\cdot\tfrac{6}{11}+4\cdot\tfrac{6}{11}+0=\tfrac{60}{11}\\
+      t_y&=4\cdot\tfrac{6}{11}-3\cdot\tfrac{6}{11}+0=\tfrac{6}{11}\\
+      t_z&=0+0+3\cdot\tfrac{7}{11}=\tfrac{21}{11}
+      \end{aligned}$$
+      """.trimIndent()
+    val expected =
+      """
+      \mathbf t=\sigma\mathbf n:\quad
+      \begin{aligned}
+      t_x&=6\cdot\tfrac{6}{11}+4\cdot\tfrac{6}{11}+0=\tfrac{60}{11}\\
+      t_y&=4\cdot\tfrac{6}{11}-3\cdot\tfrac{6}{11}+0=\tfrac{6}{11}\\
+      t_z&=0+0+3\cdot\tfrac{7}{11}=\tfrac{21}{11}
+      \end{aligned}
+      """.trimIndent()
+
+    // Models close matrices behind the last TeX line, not on a bare "$$" line;
+    // both sides of the fence must keep their content.
+    assertEquals(
+      listOf(ChatMarkdownSourceBlock.Markdown("验"), ChatMarkdownSourceBlock.Math(expected)),
+      segmentChatMarkdown(source, isStreaming = false),
+    )
   }
 
   @Test

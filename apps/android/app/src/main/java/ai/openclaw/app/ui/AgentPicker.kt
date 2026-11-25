@@ -7,14 +7,18 @@ import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
 import ai.openclaw.app.ui.design.agentAvatarSource
+import ai.openclaw.app.ui.design.clawLiquidGlassMaterial
 import ai.openclaw.app.ui.design.clawMorphTrigger
+import ai.openclaw.app.ui.design.clawPressDrag
 import ai.openclaw.app.ui.design.rememberClawHaptics
+import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,11 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
 
 internal data class AgentPickerState(
   val agents: List<GatewayAgentSummary>,
@@ -72,23 +79,29 @@ internal fun AgentPicker(
   state: AgentPickerState,
   onSelectAgent: (String) -> Unit,
   modifier: Modifier = Modifier,
+  backdrop: Backdrop? = null,
+  chromeAlpha: Float = 1f,
 ) {
   val selectedAgentId = state.selectedAgentId ?: return
   val label = agentPickerLabel(state) ?: return
   val morphTrigger = clawMorphTrigger(LocalClawMorphMenuHost.current)
   val haptics = rememberClawHaptics()
   val interaction = remember { MutableInteractionSource() }
+  val colors = ClawTheme.colors
+  val dark = colors.canvas.luminance() < 0.5f
+  val pressDrag = rememberClawPressDrag(glow = dark)
+  val capsule = remember { RoundedCornerShape(percent = 50) }
 
   Box(modifier = modifier) {
-    Row(
+    Box(
       modifier =
         Modifier
-          .widthIn(max = 220.dp)
-          .height(40.dp)
-          .clip(RoundedCornerShape(percent = 50))
-          // The whole capsule is the morph trigger: it fades and glides into the
-          // panel while the glass grows out of these bounds.
+          // The trigger must wrap the glass and press layer, not sit inside them.
           .then(morphTrigger.modifier)
+          .then(if (backdrop != null) Modifier.clawPressDrag(pressDrag) else Modifier)
+          .widthIn(max = 220.dp)
+          .height(SidebarControlHeight)
+          .clip(capsule)
           .clickable(
             interactionSource = interaction,
             indication = null,
@@ -108,25 +121,39 @@ internal fun AgentPicker(
                 )
               }
             }
-          }.padding(start = 6.dp, end = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+          }.then(if (backdrop != null) pressDrag.modifier.then(pressDrag.gestureModifier) else Modifier),
     ) {
-      state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = 28) }
-      Text(
-        text = label,
-        modifier = Modifier.weight(1f),
-        style = ClawTheme.type.body.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-        color = ClawTheme.colors.text,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Icon(
-        imageVector = Icons.Default.UnfoldMore,
-        contentDescription = null,
-        modifier = Modifier.size(16.dp),
-        tint = ClawTheme.colors.textMuted,
-      )
+      if (backdrop != null) {
+        Box(
+          modifier =
+            Modifier
+              .matchParentSize()
+              .graphicsLayer { alpha = chromeAlpha }
+              .clip(capsule)
+              .clawLiquidGlassMaterial(backdrop, dark, capsule, blurRadius = 3.dp),
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxSize().padding(start = 6.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = 28) }
+        Text(
+          text = label,
+          modifier = Modifier.weight(1f),
+          style = ClawTheme.type.body.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+          color = ClawTheme.colors.text,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+          imageVector = Icons.Default.UnfoldMore,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+          tint = ClawTheme.colors.textMuted,
+        )
+      }
     }
   }
 }

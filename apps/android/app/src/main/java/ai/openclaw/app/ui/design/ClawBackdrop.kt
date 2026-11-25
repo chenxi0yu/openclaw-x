@@ -3,9 +3,11 @@ package ai.openclaw.app.ui.design
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
@@ -44,16 +46,25 @@ internal fun Modifier.clawBackdropTopBar(
   backdrop: Backdrop?,
   /** Peak blur radius at the very top of the bar; smaller surfaces keep the default. */
   maxBlurRadius: Dp = 12.dp,
+): Modifier = clawBackdropEdge(backdrop, maxBlurRadius, fromBottom = false)
+
+/** Progressive blur anchored at the bottom edge, fading to clear at the top. */
+@Composable
+internal fun Modifier.clawBackdropBottomBar(
+  backdrop: Backdrop?,
+  maxBlurRadius: Dp = 12.dp,
+): Modifier = clawBackdropEdge(backdrop, maxBlurRadius, fromBottom = true)
+
+@Composable
+private fun Modifier.clawBackdropEdge(
+  backdrop: Backdrop?,
+  maxBlurRadius: Dp,
+  fromBottom: Boolean,
 ): Modifier {
   if (backdrop == null) return this
   return drawBackdrop(
     backdrop = backdrop,
     shape = { RectangleShape },
-    // The library's default glass chrome is the whole reason a "white film with
-    // a hard bottom edge" kept surviving every shader fix: `highlight` paints a
-    // bright rim along the bar's foot and `shadow` drops a ~100px band under it.
-    // A progressive blur must be chrome-free — it is a treatment of the content,
-    // not a slab sitting on top of it.
     highlight = null,
     shadow = null,
     innerShadow = null,
@@ -66,21 +77,26 @@ internal fun Modifier.clawBackdropTopBar(
         val contentH = size.height
         val bufferW = contentW + 2f * pad
         val bufferH = contentH + 2f * pad
-        runtimeShaderEffect("ClawProgressiveTopBar", PROGRESSIVE_TOP_BAR_SHADER, "content") {
+        val edge = if (fromBottom) 1f else 0f
+        val blurKey = if (fromBottom) "ClawProgressiveBottomBar" else "ClawProgressiveTopBar"
+        val denoiseKey = if (fromBottom) "ClawBottomBarDenoise" else "ClawTopBarDenoise"
+        runtimeShaderEffect(blurKey, PROGRESSIVE_TOP_BAR_SHADER, "content") {
           setFloatUniform("contentOrigin", pad, pad)
           setFloatUniform("contentSize", contentW, contentH)
           setFloatUniform("bufferSize", bufferW, bufferH)
           setFloatUniform("maxRadius", maxRadius)
+          setFloatUniform("edge", edge)
         }
-        runtimeShaderEffect("ClawTopBarDenoise", PROGRESSIVE_DENOISE_SHADER, "content") {
+        runtimeShaderEffect(denoiseKey, PROGRESSIVE_DENOISE_SHADER, "content") {
           setFloatUniform("contentOrigin", pad, pad)
           setFloatUniform("contentSize", contentW, contentH)
           setFloatUniform("bufferSize", bufferW, bufferH)
           setFloatUniform("maxRadius", maxRadius)
+          setFloatUniform("edge", edge)
         }
       } else {
         vibrancy()
-        blur(12.dp.toPx())
+        blur(maxBlurRadius.toPx())
       }
     },
   )
@@ -119,8 +135,51 @@ internal fun Modifier.clawLiquidButton(
   )
 }
 
+/**
+ * Shared attachment-menu material: shallow blur, strong edge dispersion and a
+ * light white scrim for readable labels. Kept separate from [clawLiquidButton]
+ * so the header capsule retains its existing denser material.
+ */
+@Composable
+internal fun Modifier.clawLiquidGlassMaterial(
+  backdrop: Backdrop?,
+  dark: Boolean,
+  shape: Shape,
+  blurRadius: Dp = 3.dp,
+  tintAlpha: Float =
+    if (dark) ClawMorphMenuDefaults.LiquidTintAlphaDark else ClawMorphMenuDefaults.LiquidTintAlphaLight,
+  scrimAlpha: Float =
+    if (dark) ClawMorphMenuDefaults.LiquidScrimAlphaDark else ClawMorphMenuDefaults.LiquidScrimAlphaLight,
+): Modifier {
+  val surface = if (dark) ClawTheme.colors.surfaceRaised else Color.White
+  if (backdrop == null) return background(surface.copy(alpha = 0.92f))
+  val shapeLambda = remember(shape) { { shape } }
+  val effects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+    remember(blurRadius) {
+      {
+        vibrancy()
+        blur(blurRadius.toPx())
+        lens(8.dp.toPx(), 24.dp.toPx(), chromaticAberration = true)
+      }
+    }
+  val surfaceBlock: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+    remember(surface, tintAlpha, scrimAlpha) {
+      {
+        drawRect(surface.copy(alpha = tintAlpha))
+        drawRect(Color.White.copy(alpha = scrimAlpha))
+      }
+    }
+  return drawBackdrop(
+    backdrop = backdrop,
+    shape = shapeLambda,
+    effects = effects,
+    onDrawSurface = surfaceBlock,
+  )
+}
+
 private const val PROGRESSIVE_TOP_BAR_SHADER = """
 uniform shader content;
+uniform float edge;
 uniform float2 contentOrigin;
 uniform float2 contentSize;
 uniform float2 bufferSize;
@@ -173,6 +232,7 @@ half4 main(float2 coord) {
     // exactly at the bar's foot, so the layer there already equals the sharp
     // content underneath and the boundary is invisible without any fade.
     float t = clamp(local.y / max(contentSize.y, 1.0), 0.0, 1.0);
+    if (edge > 0.5) t = 1.0 - t;
     float radius = maxRadius * (1.0 - smoothstep(0.0, 1.0, t));
     return progressiveBlur(coord, radius);
 }
@@ -181,6 +241,7 @@ half4 main(float2 coord) {
 /** Small box average that flattens the dither grain; radius tracks the blur. */
 private const val PROGRESSIVE_DENOISE_SHADER = """
 uniform shader content;
+uniform float edge;
 uniform float2 contentOrigin;
 uniform float2 contentSize;
 uniform float2 bufferSize;
@@ -193,6 +254,7 @@ half4 main(float2 coord) {
         return content.eval(coord);
     }
     float t = clamp(local.y / max(contentSize.y, 1.0), 0.0, 1.0);
+    if (edge > 0.5) t = 1.0 - t;
     float r = maxRadius * (1.0 - smoothstep(0.0, 1.0, t)) * 0.18;
     if (r < 0.4) {
         return content.eval(coord);
