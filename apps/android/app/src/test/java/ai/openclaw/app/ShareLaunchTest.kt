@@ -279,6 +279,43 @@ class ShareLaunchTest {
   }
 
   @Test
+  fun stagesMarkdownSharedWithAGenericProviderTypeByItsFileName() {
+    val notes = Uri.parse("content://files/shared/notes")
+    val parsed =
+      parseShare(
+        intent =
+          Intent(Intent.ACTION_SEND)
+            .setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, notes),
+        mimeTypes = mapOf(notes to "application/octet-stream"),
+        displayNames = mapOf(notes to "Weekly Notes.MD"),
+      )
+
+    requireNotNull(parsed)
+    assertEquals(emptyList<String>(), parsed.attachments.map { it.mimeType }.filter { it == "application/octet-stream" })
+    assertEquals("text/markdown", parsed.attachments.single().mimeType)
+    assertEquals(SharedAttachmentKind.Document, parsed.attachments.single().kind)
+  }
+
+  @Test
+  fun genericProviderTypeWithoutAKnownExtensionStillDrops() {
+    val blob = Uri.parse("content://files/shared/blob")
+    val parsed =
+      parseShare(
+        intent =
+          Intent(Intent.ACTION_SEND)
+            .setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, blob),
+        mimeTypes = mapOf(blob to "application/octet-stream"),
+        displayNames = mapOf(blob to "blob.bin"),
+      )
+
+    requireNotNull(parsed)
+    assertEquals(emptyList<SharedAttachment>(), parsed.attachments)
+    assertEquals(1, parsed.droppedAttachmentCount)
+  }
+
+  @Test
   fun unsupportedEntriesDoNotConsumeAttachmentCap() {
     val unsupported = Uri.parse("content://mixed/unsupported")
     val documents = (1..8).map { Uri.parse("content://mixed/document/$it") }
@@ -467,5 +504,11 @@ class ShareLaunchTest {
   private fun parseShare(
     intent: Intent,
     mimeTypes: Map<Uri, String> = emptyMap(),
-  ): ShareLaunchRequest? = parseShareLaunchIntent(intent) { uri -> mimeTypes[uri] }
+    displayNames: Map<Uri, String> = emptyMap(),
+  ): ShareLaunchRequest? =
+    parseShareLaunchIntent(
+      intent,
+      resolveMimeType = { uri -> mimeTypes[uri] },
+      resolveDisplayName = { uri -> displayNames[uri] },
+    )
 }

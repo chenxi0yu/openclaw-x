@@ -8362,8 +8362,31 @@ class ChatController internal constructor(
     val thinkingLevel = root["thinkingLevel"].asStringOrNull()
     val sessionInfo = root["sessionInfo"].asObjectOrNull()?.let { parseSessionEntry(it, fallbackKey = sessionKey) }
     val array = root["messages"].asArrayOrNull() ?: JsonArray(emptyList())
+    // Gateways from 2026.12 split runtime tool text into activity items keyed
+    // by the assistant entry id: title is the short label ("Exec") and meta is
+    // the description ("Run echo hi"). Attach them to the tool rows.
+    val activityByMessageId =
+      root["activity"]
+        .asArrayOrNull()
+        ?.mapNotNull { element ->
+          val item = element.asObjectOrNull() ?: return@mapNotNull null
+          val messageId = item["messageId"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+          val items =
+            item["items"]
+              .asArrayOrNull()
+              ?.mapNotNull { entry -> entry.asObjectOrNull()?.let(::parseAgentActivity) }
+              .orEmpty()
+          messageId to items
+        }?.toMap()
+        .orEmpty()
 
-    val messages = array.mapNotNull { it.asObjectOrNull()?.let { message -> parseMessage(message) } }
+    val messages =
+      array
+        .mapNotNull { it.asObjectOrNull()?.let { message -> parseMessage(message) } }
+        .map { message ->
+          val items = message.entryId?.let(activityByMessageId::get) ?: return@map message
+          message.withToolActivities(items)
+        }
 
     return ChatHistory(
       sessionKey = sessionKey,
@@ -9262,9 +9285,41 @@ private fun toolResultText(element: JsonElement?): String? =
     }
   }
 
+/** Parses one `chat.history.activity[].items[]` row. */
+private fun parseAgentActivity(obj: JsonObject): ChatAgentActivity? {
+  val itemId = obj["itemId"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+  val toolCallId = obj["toolCallId"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+  if (itemId == null && toolCallId == null) return null
+  return ChatAgentActivity(
+    itemId = itemId,
+    toolCallId = toolCallId,
+    name = obj["name"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+    kind = obj["kind"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+    phase = obj["phase"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+    title = obj["title"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+    meta = obj["meta"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+    status = obj["status"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty),
+  )
+}
+
+/** Attaches matching activity items to the tool blocks inside one message. */
+private fun ChatMessage.withToolActivities(items: List<ChatAgentActivity>): ChatMessage {
+  if (items.isEmpty()) return this
+  val byToolCallId = items.associateBy { it.toolCallId ?: it.itemId }
+  var changed = false
+  val updated =
+    content.map { part ->
+      val tool = part.toolActivity ?: return@map part
+      val activity = tool.toolCallId?.trim()?.let(byToolCallId::get) ?: return@map part
+      changed = true
+      part.copy(toolActivity = tool.copy(activity = activity))
+    }
+  return if (changed) copy(content = updated) else this
+}
+
 private fun toolDetail(args: JsonObject?): String? {
   if (args == null) return null
-  val keys = listOf("command", "cmd", "path", "filePath", "query", "url", "target", "description")
+  val keys = listOf("command", "cmd", "path", "filePath", "query", "url", "target", "description", "title")
   return keys.firstNotNullOfOrNull { key ->
     boundedToolText(args[key].asStringOrNull(), CHAT_TOOL_DETAIL_MAX_CHARS)?.let { "$key: $it" }
   }
@@ -9283,6 +9338,7 @@ private fun toolPresentationArguments(args: JsonObject?): JsonObject? {
         "url",
         "target",
         "description",
+        "title",
         "markdown",
         "action",
         "name",

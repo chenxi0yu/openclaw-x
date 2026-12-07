@@ -26,6 +26,7 @@ internal fun UnifiedChatShellScreen(
   onOpenProvidersModels: () -> Unit,
   onSelectionModeChange: (Boolean) -> Unit = {},
   onSharePanelChange: (Boolean) -> Unit = {},
+  onDocumentPreviewChange: (Boolean) -> Unit = {},
   tabletopPanes: TabletopPaneBounds? = null,
   features: List<DisplayFeature> = emptyList(),
 ) {
@@ -59,6 +60,7 @@ internal fun UnifiedChatShellScreen(
       features = features,
       onSelectionModeChange = onSelectionModeChange,
       onSharePanelChange = onSharePanelChange,
+      onDocumentPreviewChange = onDocumentPreviewChange,
     )
   }
 }

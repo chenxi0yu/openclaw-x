@@ -142,7 +142,7 @@ class SidebarShellLogicTest {
   }
 
   @Test
-  fun collapsedSessionPresentationKeepsPinsInsideTheRecentList() {
+  fun sessionPresentationKeepsEveryRecentRowWithPinsFirst() {
     val presentation =
       sidebarSessionPresentation(
         sessions =
@@ -158,15 +158,14 @@ class SidebarShellLogicTest {
               )
             },
         knownGroups = listOf("Personal"),
-        expanded = false,
       )
 
     val recentKeys = presentation.recentSections.flatMap { it.entries }.map(ChatSessionEntry::key)
     // Pins are no longer a separate section: they sort to the top of the same
-    // twelve-row window instead of being pulled out of it.
-    assertEquals(12, recentKeys.size)
+    // recent list, which is never folded.
+    assertEquals(15, recentKeys.size)
     assertEquals(
-      setOf("pinned", "session-14", "session-13", "session-12", "session-11", "session-10", "session-9", "session-8", "session-7", "session-6", "session-5", "session-4"),
+      setOf("pinned") + (1L..14L).map { activity -> "session-$activity" }.toSet(),
       recentKeys.toSet(),
     )
     assertEquals(listOf("Work", "Ungrouped"), presentation.recentSections.map { it.title })
@@ -177,33 +176,16 @@ class SidebarShellLogicTest {
         .map(ChatSessionEntry::key)
     assertEquals("pinned", ungroupedKeys.first())
     assertTrue(presentation.recentSections.all { it.entries.isNotEmpty() })
-    assertTrue(presentation.canExpandRecent)
   }
 
   @Test
-  fun expandedSessionPresentationRevealsAllRowsAndCollapsesToTheSameResult() {
-    val sessions = (1L..14L).map { activity -> session("session-$activity", activity = activity) }
-
-    val collapsed = sidebarSessionPresentation(sessions, knownGroups = emptyList(), expanded = false)
-    val expanded = sidebarSessionPresentation(sessions, knownGroups = emptyList(), expanded = true)
-
-    assertEquals(12, collapsed.recentSections.flatMap { it.entries }.size)
-    assertEquals(14, expanded.recentSections.flatMap { it.entries }.size)
-    assertFalse(collapsed.recentSections.flatMap { it.entries }.any { it.key == "session-1" })
-    assertTrue(expanded.recentSections.flatMap { it.entries }.any { it.key == "session-1" })
-    assertTrue(expanded.canExpandRecent)
-    assertEquals(collapsed, sidebarSessionPresentation(sessions, knownGroups = emptyList(), expanded = false))
-  }
-
-  @Test
-  fun catalogSessionsAreExcludedBeforeRecentPagination() {
+  fun catalogSessionsAreExcludedFromTheRecentList() {
     val sessions = (1L..10L).map { activity -> session("session-$activity", activity = activity) }
 
     val presentation =
       sidebarSessionPresentation(
         sessions = sessions,
         knownGroups = emptyList(),
-        expanded = false,
         excludedSessionKeys = setOf("session-10", "session-9"),
       )
 
@@ -211,7 +193,6 @@ class SidebarShellLogicTest {
       listOf("session-8", "session-7", "session-6", "session-5", "session-4", "session-3", "session-2", "session-1"),
       presentation.recentSections.flatMap { it.entries }.map(ChatSessionEntry::key),
     )
-    assertFalse(presentation.canExpandRecent)
   }
 
   @Test
@@ -227,7 +208,6 @@ class SidebarShellLogicTest {
             session("visible-recent", activity = 10),
           ),
         knownGroups = emptyList(),
-        expanded = true,
         excludedSessionKeys = setOf("catalog-pinned", "catalog-recent"),
       )
 

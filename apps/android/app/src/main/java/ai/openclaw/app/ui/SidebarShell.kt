@@ -151,8 +151,11 @@ internal fun SidebarNavigationShell(
         }
       },
     ) {
-      // Content wrapper: pushed right by drawer offset
-      val offset = drawerState.currentOffset // negative px when closed, 0 when open
+      // Content wrapper: pushed right by drawer offset. currentOffset is NaN
+      // before the drawer lays out its anchors; a NaN translation poisoned the
+      // layer's hit-test transform and made the whole shell untouchable until
+      // the first drawer gesture initialized it.
+      val offset = resolvedDrawerOffset(drawerState.currentOffset, drawerWidthPx)
       Box(modifier = Modifier.fillMaxSize()) {
         Box(
           modifier =
@@ -174,7 +177,7 @@ internal fun SidebarNavigationShell(
             Modifier
               .fillMaxSize()
               .graphicsLayer {
-                val fraction = ((drawerState.currentOffset + drawerWidthPx) / drawerWidthPx).coerceIn(0f, 1f)
+                val fraction = ((offset + drawerWidthPx) / drawerWidthPx).coerceIn(0f, 1f)
                 alpha = 0.35f * fraction
               }.background(Color.Black),
         )
@@ -182,6 +185,16 @@ internal fun SidebarNavigationShell(
     }
   }
 }
+
+/**
+ * Drawer offset before the first anchor layout is NaN. Feeding that into a
+ * graphicsLayer translation breaks hit testing for every child, which reads as
+ * a shell that only responds after the drawer has been dragged once.
+ */
+internal fun resolvedDrawerOffset(
+  rawOffset: Float,
+  drawerWidthPx: Float,
+): Float = if (rawOffset.isNaN()) -drawerWidthPx else rawOffset
 
 /**
  * The sidebar's glass surface together with its own morph menu host.

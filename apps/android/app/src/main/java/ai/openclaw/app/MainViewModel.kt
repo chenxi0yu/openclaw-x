@@ -1073,7 +1073,11 @@ class MainViewModel private constructor(
         shareLaunchMutex.withLock {
           val request =
             withContext(Dispatchers.IO) {
-              parseShareLaunchIntent(retainedIntent, resolveShareMimeType)
+              parseShareLaunchIntent(
+                retainedIntent,
+                resolveShareMimeType,
+                { uri -> querySharedAttachmentDisplayName(getApplication<Application>().contentResolver, uri) },
+              )
             } ?: return@withLock
           if (!enqueueShareLaunch(request, owner)) reportShareLaunchOverflow()
         }
@@ -1907,6 +1911,32 @@ class MainViewModel private constructor(
   ): GatewayWorkspaceListing = ensureRuntime().listWorkspaceFiles(path = path, offset = offset)
 
   suspend fun fetchWorkspaceFile(path: String): GatewayWorkspaceFile = ensureRuntime().fetchWorkspaceFile(path)
+
+  /** Fetches an agent-produced file for the in-app document preview. */
+  internal suspend fun fetchAssistantMedia(
+    sourcePath: String,
+    agentId: String,
+    sessionKey: String? = null,
+  ): GatewayAssistantMedia {
+    val workspace = gatewayAgents.value.firstOrNull { agent -> agent.id == agentId }?.workspace
+    return fetchGatewayAssistantMedia(
+      page = gatewayControlPage.value ?: throw IllegalStateException("网关未连接。"),
+      sourcePath = resolveAssistantMediaSource(sourcePath, workspace),
+      agentId = agentId,
+      sessionKey = sessionKey,
+    )
+  }
+
+  /** Fetches an attachment part through the URL the Gateway put on it. */
+  internal suspend fun fetchAssistantMediaUrl(
+    mediaUrl: String,
+    fileName: String,
+  ): GatewayAssistantMedia =
+    fetchGatewayAssistantMediaUrl(
+      page = gatewayControlPage.value ?: throw IllegalStateException("网关未连接。"),
+      mediaUrl = mediaUrl,
+      fileName = fileName,
+    )
 
   fun setChatThinkingLevel(level: String) {
     ensureRuntime().setChatThinkingLevel(level)

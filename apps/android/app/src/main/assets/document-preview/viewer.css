@@ -1,0 +1,224 @@
+:root {
+  color-scheme: light dark;
+  --canvas: #ffffff;
+  --page: #ffffff;
+  --text: #1b1d21;
+  --muted: #6a7280;
+  --subtle: #9aa2ad;
+  --surface: #f4f5f7;
+  --border: #e3e5e9;
+  --accent: #d33a2f;
+}
+
+/* Dark mode keeps text pages on the surface tone; Word and PDF pages stay white. */
+:root[data-theme="dark"] {
+  --page: var(--surface);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  overflow-x: hidden;
+  background: var(--canvas);
+  color: var(--text);
+}
+
+body {
+  font-family: -apple-system, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.68;
+  -webkit-text-size-adjust: 100%;
+  overflow-wrap: anywhere;
+}
+
+#status {
+  padding: 120px 28px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.page {
+  /* Leaves the document's first line clear of the floating glass header. */
+  width: 100%;
+  padding: 96px 18px 40px;
+  max-width: 900px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.35;
+  margin: 1.2em 0 0.55em;
+}
+
+h1 { font-size: 24px; }
+h2 { font-size: 20px; }
+h3 { font-size: 17px; }
+
+p { margin: 0.6em 0; }
+
+a { color: var(--accent); }
+
+img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+blockquote {
+  margin: 0.8em 0;
+  padding: 0.1em 0.9em;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+pre {
+  margin: 0.8em 0;
+  padding: 12px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  background: var(--surface);
+  padding: 0.1em 0.32em;
+  border-radius: 5px;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  margin: 0.8em 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+
+th,
+td {
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.sheet-title {
+  margin: 1.4em 0 0.5em;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+/* Paginated formats stack every page in one scroll; nothing is hidden. */
+.slide {
+  display: block;
+}
+
+.slide + .slide {
+  margin-top: 26px;
+}
+
+/*
+ * Every page reads as its own sheet: PPTX text pages carry the card themselves,
+ * while PDF images and Word page boxes already are a page and only need the
+ * lift. The gap plus shadow is what separates one page from the next.
+ */
+.slide:not(.docx-slot):not(.pdf-slot) {
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.07),
+    0 10px 26px rgba(0, 0, 0, 0.09);
+  padding: 20px 18px;
+}
+
+.slide-heading {
+  margin: 0 0 0.6em;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--subtle);
+  letter-spacing: 0.04em;
+}
+
+/* Scoped to PPTX pages: Word pages also live in a `.slide` slot and must keep
+   the font metrics docx-preview computed from the document. */
+.ppt-slide p {
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+.slide-images img {
+  display: block;
+  margin: 12px auto 0;
+  border: 1px solid var(--border);
+}
+
+.pdf-slot {
+  display: flex;
+  justify-content: center;
+}
+
+.pdf-page {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.07),
+    0 10px 26px rgba(0, 0, 0, 0.1);
+}
+
+/* docx-preview renders real page boxes; they are scaled to the phone width. */
+.docx-host .docx-wrapper {
+  background: none !important;
+  padding: 0 !important;
+  display: block !important;
+}
+
+/* The scaled page paints inside the slot, so the shadow may spill past it. */
+.docx-slot {
+  overflow: visible;
+  margin: 0 auto;
+}
+
+.docx-slot > section.docx {
+  transform-origin: top left;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.07),
+    0 10px 26px rgba(0, 0, 0, 0.12);
+  margin: 0 !important;
+}

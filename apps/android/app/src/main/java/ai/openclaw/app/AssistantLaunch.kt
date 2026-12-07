@@ -3,6 +3,7 @@ package ai.openclaw.app
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
 import java.util.Locale
 
@@ -70,11 +71,69 @@ internal val SHARED_ATTACHMENT_MIME_ALLOWLIST =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "text/csv",
     "text/markdown",
+    "text/x-markdown",
+    "text/plain",
+    "application/json",
   )
 
+/**
+ * DocumentsUI filters by the provider's declared MIME type. Many file managers
+ * report `.md` (and other files they only know by extension) as
+ * `application/octet-stream`, so the filter must offer it; the picked URI is
+ * then re-typed from its file name instead of trusting the blanket type.
+ */
 internal val SHARED_AUDIO_DOCUMENT_MIME_TYPES =
-  SHARED_ATTACHMENT_MIME_ALLOWLIST.filterNot { it == "image/*" || it == "video/*" }.toTypedArray()
+  (SHARED_ATTACHMENT_MIME_ALLOWLIST.filterNot { it == "image/*" || it == "video/*" } + "application/octet-stream")
+    .toTypedArray()
 internal val SHARED_VIDEO_MIME_TYPES = arrayOf("video/*")
+
+/** Providers that cannot name a file fall back to this; never stage it as-is. */
+private val GENERIC_SHARED_ATTACHMENT_MIME_TYPES =
+  setOf("application/octet-stream", "binary/octet-stream", "application/unknown")
+
+private val SHARED_ATTACHMENT_EXTENSION_MIME_TYPES =
+  mapOf(
+    "md" to "text/markdown",
+    "markdown" to "text/markdown",
+    "txt" to "text/plain",
+    "log" to "text/plain",
+    "csv" to "text/csv",
+    "json" to "application/json",
+    "pdf" to "application/pdf",
+    "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  )
+
+/**
+ * Resolves the type actually used for staging. A concrete provider type wins;
+ * a generic `application/octet-stream` is replaced with the extension's type so
+ * a Markdown file picked from DocumentsUI is not silently rejected.
+ */
+internal fun resolveSharedAttachmentMimeType(
+  providerMimeType: String?,
+  displayName: String?,
+): String? {
+  val normalized = normalizeSharedAttachmentMimeType(providerMimeType)
+  if (normalized != null && normalized !in GENERIC_SHARED_ATTACHMENT_MIME_TYPES) return normalized
+  val extension = displayName?.substringAfterLast('.', "")?.trim()?.lowercase(Locale.US)
+  return extension?.let(SHARED_ATTACHMENT_EXTENSION_MIME_TYPES::get) ?: normalized
+}
+
+/** Reads the provider display name without opening the file. */
+internal fun querySharedAttachmentDisplayName(
+  resolver: ContentResolver,
+  uri: Uri,
+): String? =
+  try {
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+      if (!cursor.moveToFirst()) return@use null
+      val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      if (index < 0 || cursor.isNull(index)) null else cursor.getString(index)?.trim()?.takeIf(String::isNotEmpty)
+    }
+  } catch (_: Exception) {
+    null
+  }
 
 /**
  * Parses app-owned navigation actions that should open a specific home tab.
@@ -122,6 +181,7 @@ fun parseAssistantLaunchIntent(intent: Intent?): AssistantLaunchRequest? {
 fun parseShareLaunchIntent(
   intent: Intent?,
   resolveMimeType: (Uri) -> String?,
+  resolveDisplayName: (Uri) -> String? = { null },
 ): ShareLaunchRequest? {
   val action = intent?.action ?: return null
   if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
@@ -136,7 +196,7 @@ fun parseShareLaunchIntent(
       .distinct()
       .joinToString(separator = "\n\n")
       .ifEmpty { null }
-  val attachmentSelection = sharedAttachments(intent, action, resolveMimeType)
+  val attachmentSelection = sharedAttachments(intent, action, resolveMimeType, resolveDisplayName)
 
   if (text == null && attachmentSelection.attachments.isEmpty() && attachmentSelection.droppedCount == 0) return null
   return ShareLaunchRequest(
@@ -150,6 +210,7 @@ private fun sharedAttachments(
   intent: Intent,
   action: String,
   resolveMimeType: (Uri) -> String?,
+  resolveDisplayName: (Uri) -> String?,
 ): SharedAttachmentSelection {
   val streamUris =
     when (action) {
@@ -189,7 +250,7 @@ private fun sharedAttachments(
     }
     val providerMimeType =
       try {
-        normalizeSharedAttachmentMimeType(resolveMimeType(uri))
+        resolveSharedAttachmentMimeType(resolveMimeType(uri), resolveDisplayName(uri))
       } catch (_: Exception) {
         null
       }

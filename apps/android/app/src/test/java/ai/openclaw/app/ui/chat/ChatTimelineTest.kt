@@ -840,6 +840,47 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun keepsOlderChainsFoldedWhileTheNewestTurnIsLive() {
+    fun prose(id: String) = ChatTimelineItem.Message(textMessage(id, "assistant", "text $id"))
+    fun tool(id: String) =
+      ChatTimelineItem.CompletedTools(
+        key = id,
+        tools = listOf(ChatToolActivity(id, "exec", "command: $id", "ok", false)),
+      )
+    // reverseLayout order: the live turn sits at the bottom, the previous turn
+    // above it, exactly as buildChatTimeline hands the fold its rows.
+    val items =
+      listOf(
+        ChatTimelineItem.StreamingAssistant(text = "still writing", key = "stream"),
+        ChatTimelineItem.Thinking(text = "live thought", streaming = true, key = "live"),
+        ChatTimelineItem.Message(textMessage("u2", "user", "next")),
+        prose("a1"),
+        tool("s1"),
+        ChatTimelineItem.Thinking(text = "older thought", key = "t1"),
+        ChatTimelineItem.Message(textMessage("u1", "user", "go")),
+      )
+
+    val folded = foldFinishedChainSteps(items, skipNewestTurn = true)
+
+    assertEquals(
+      listOf(
+        "stream",
+        "thinking:live",
+        "message:u2",
+        "message:a1",
+        "steps:thinking:t1",
+        "message:u1",
+      ),
+      folded.map(::chatTimelineItemKey),
+    )
+    val group = folded.filterIsInstance<ChatTimelineItem.CollapsedSteps>().single()
+    assertEquals(
+      listOf("thinking:t1", "completed-tools:s1"),
+      group.steps.map(::chatTimelineItemKey),
+    )
+  }
+
+  @Test
   fun aLearnedSkillBannerDoesNotSplitTheChainFold() {
     fun tool(id: String) =
       ChatTimelineItem.CompletedTools(

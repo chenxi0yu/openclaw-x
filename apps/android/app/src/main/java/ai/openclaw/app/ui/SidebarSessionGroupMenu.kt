@@ -645,17 +645,14 @@ internal fun Modifier.sidebarDrillRowBounds(
   }
 
 /**
- * Recent-list group header. Collapsing lives on the right (chevron), with the
- * group's own actions (rename/delete) in a morph card opened from the button
- * beside it. Structural sections ("Ungrouped") only collapse.
+ * Recent-list group header. Groups are never folded, so the header is just the
+ * title plus the group's own actions (rename/delete) in a morph card.
  */
 @Composable
 internal fun SidebarGroupHeader(
   title: String,
   canManage: Boolean,
-  expanded: Boolean,
   palette: SidebarPalette,
-  onToggle: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -670,8 +667,6 @@ internal fun SidebarGroupHeader(
         Modifier
           .weight(1f)
           .heightIn(min = 40.dp)
-          .clip(RoundedCornerShape(ClawGlassMenuDefaults.CornerRadius))
-          .clickable(role = Role.Button, onClick = onToggle)
           .padding(horizontal = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -720,16 +715,6 @@ internal fun SidebarGroupHeader(
           modifier = Modifier.size(16.dp),
         )
       }
-    }
-    Box(
-      modifier =
-        Modifier
-          .size(40.dp)
-          .clip(RoundedCornerShape(20.dp))
-          .clickable(role = Role.Button, onClick = onToggle),
-      contentAlignment = Alignment.Center,
-    ) {
-      SidebarChevron(expanded = expanded, palette = palette)
     }
   }
 }

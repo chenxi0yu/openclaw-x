@@ -176,6 +176,23 @@ data class ChatMessageContent(
   val toolActivity: ChatToolActivity? = null,
 )
 
+/**
+ * One Gateway activity item for a message (`chat.history.activity[].items`).
+ * Newer Gateways split the human text into a short [title] ("Exec") and a
+ * descriptive [meta] ("Run echo hi"); the app shows both.
+ */
+@Serializable
+data class ChatAgentActivity(
+  val itemId: String? = null,
+  val toolCallId: String? = null,
+  val name: String? = null,
+  val kind: String? = null,
+  val phase: String? = null,
+  val title: String? = null,
+  val meta: String? = null,
+  val status: String? = null,
+)
+
 /** Bounded, display-safe projection of a transcript tool block. */
 @Serializable
 data class ChatToolActivity(
@@ -187,6 +204,8 @@ data class ChatToolActivity(
   val arguments: kotlinx.serialization.json.JsonObject? = null,
   /** Gateway-supplied description of what the call does; preferred over the raw command. */
   val title: String? = null,
+  /** Runtime activity item carrying the newer title/meta split and status. */
+  val activity: ChatAgentActivity? = null,
 )
 
 data class ChatWidgetPreview(

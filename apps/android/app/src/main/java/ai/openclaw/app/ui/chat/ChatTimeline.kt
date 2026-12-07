@@ -605,20 +605,27 @@ internal fun foldFinishedChainSteps(
   skipNewestTurn: Boolean = false,
 ): List<ChatTimelineItem> {
   if (!enabled) return items
-  val foldLimit =
-    if (skipNewestTurn) {
-      items.indexOfFirst { item ->
-        val message = (item as? ChatTimelineItem.Message)?.message
-        message?.role?.trim()?.equals("user", ignoreCase = true) == true
-      }.takeIf { it >= 0 } ?: 0
-    } else {
-      items.size
+  // reverseLayout order: the live turn sits below the newest user row (lower
+  // indices). While it runs its own rows stay open, but every turn above that
+  // boundary must keep folding — leaving them out re-expanded all older process
+  // chains for the whole run.
+  val newestUserIndex =
+    items.indexOfFirst { item ->
+      val message = (item as? ChatTimelineItem.Message)?.message
+      message?.role?.trim()?.equals("user", ignoreCase = true) == true
+    }
+  val foldStart =
+    when {
+      !skipNewestTurn -> 0
+      // A live turn without a user boundary cannot be separated from history.
+      newestUserIndex < 0 -> items.size
+      else -> newestUserIndex + 1
     }
   val folded = ArrayList<ChatTimelineItem>(items.size)
   var index = 0
   while (index < items.size) {
     val item = items[index]
-    if (index >= foldLimit || !item.isAnswerProseRow()) {
+    if (index < foldStart || !item.isAnswerProseRow()) {
       folded.add(item)
       index++
       continue
@@ -628,7 +635,7 @@ internal fun foldFinishedChainSteps(
     // between the block and the answer, where it belongs as a turn result.
     var end = index + 1
     val notices = mutableListOf<ChatTimelineItem>()
-    while (end < foldLimit) {
+    while (end < items.size) {
       val row = items[end]
       if (row.isStepRow()) {
         end++
@@ -1382,6 +1389,7 @@ private fun mergeToolActivity(
     isError = previous.isError || next.isError,
     arguments = previous.arguments ?: next.arguments,
     title = previous.title ?: next.title,
+    activity = previous.activity ?: next.activity,
   )
 
 private fun coalesceToolActivity(parts: List<ChatToolActivity>): List<ChatToolActivity> {

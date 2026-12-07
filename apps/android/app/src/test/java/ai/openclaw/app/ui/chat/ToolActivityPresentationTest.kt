@@ -199,6 +199,32 @@ class ToolActivityPresentationTest {
     assertEquals("cd /home/node && ls", toolTargetLabel(buildJsonObject { put("command", "cd /home/node && ls") }, "exec"))
   }
 
+
+  @Test
+  fun `new gateway splits the tool label from its description`() {
+    // 2026.12 items: title is the tool label, meta is what the call does.
+    assertEquals("Exec · Run echo hi", toolActivityHeadline("Exec", "Run echo hi", "exec"))
+    assertEquals("Web Fetch · https://example.com", toolActivityHeadline("Web Fetch", "https://example.com", "web_fetch"))
+  }
+
+  @Test
+  fun `old gateway description stays the whole row`() {
+    // Older items put the description in title and the command in meta.
+    assertEquals("正在执行 uptime", toolActivityHeadline("正在执行 uptime", "uptime", "exec"))
+  }
+
+  @Test
+  fun `meta only or title only still renders`() {
+    assertEquals("Run echo hi", toolActivityHeadline(null, "Run echo hi", "exec"))
+    assertEquals("Exec", toolActivityHeadline("Exec", null, "exec"))
+    assertEquals(null, toolActivityHeadline(null, null, "exec"))
+  }
+
+  @Test
+  fun `description already prefixed by the label is not doubled`() {
+    assertEquals("Exec Run echo hi", toolActivityHeadline("Exec", "Exec Run echo hi", "exec"))
+  }
+
   private fun tool(
     name: String,
     arguments: kotlinx.serialization.json.JsonObject? = null,

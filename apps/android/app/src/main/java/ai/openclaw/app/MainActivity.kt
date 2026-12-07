@@ -19,9 +19,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -452,20 +452,22 @@ private fun StartupMask(visible: Boolean) {
 private fun StartupSurface() {
   OpenClawTheme(themeMode = AppearanceThemeMode.System) {
     ClawDesignTheme(dark = LocalResolvedAppearanceIsDark.current) {
-      Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = ClawTheme.colors.canvas,
-        contentColor = ClawTheme.colors.text,
+      // A plain Box, not a Material Surface: Surface carries an empty
+      // pointerInput that swallows every touch for as long as this mask is
+      // composed, so the first tap after cold start could die on the mask
+      // instead of reaching the app.
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .background(ClawTheme.colors.canvas),
+        contentAlignment = Alignment.Center,
       ) {
-        Box(
-          modifier = Modifier.fillMaxSize(),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "OpenClawX",
-            style = ClawTheme.type.display,
-          )
-        }
+        Text(
+          text = "OpenClawX",
+          style = ClawTheme.type.display,
+          color = ClawTheme.colors.text,
+        )
       }
     }
   }

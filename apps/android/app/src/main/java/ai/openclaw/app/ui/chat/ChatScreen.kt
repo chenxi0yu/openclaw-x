@@ -430,6 +430,8 @@ internal fun ChatScreen(
   onSelectionModeChange: (Boolean) -> Unit = {},
   /** Lets the shell hand the left-edge swipe to the share card while it is open. */
   onSharePanelChange: (Boolean) -> Unit = {},
+  /** Stops the shell drawer gesture while a document preview sheet is open. */
+  onDocumentPreviewChange: (Boolean) -> Unit = {},
 ) {
   val messages by viewModel.chatMessages.collectAsState()
   val transcriptAnchor by viewModel.chatTranscriptAnchor.collectAsState()
@@ -474,6 +476,12 @@ internal fun ChatScreen(
   val streamingThinkingText by viewModel.chatStreamingThinkingText.collectAsState()
   val livePhaseCheckpoints by viewModel.chatLivePhaseCheckpoints.collectAsState()
   var toolDetailSheet by remember { mutableStateOf<ToolActivityDetail?>(null) }
+  var documentPreviewTarget by remember { mutableStateOf<ChatDocumentPreviewTarget?>(null) }
+  val currentDocumentPreviewCallback by rememberUpdatedState(onDocumentPreviewChange)
+  LaunchedEffect(documentPreviewTarget) {
+    currentDocumentPreviewCallback(documentPreviewTarget != null)
+  }
+  DisposableEffect(Unit) { onDispose { currentDocumentPreviewCallback(false) } }
   val pendingToolCalls by viewModel.chatPendingToolCalls.collectAsState()
   val subagentActivities by viewModel.chatSubagentActivities.collectAsState()
   val questions by viewModel.chatQuestions.collectAsState()
@@ -1251,6 +1259,9 @@ internal fun ChatScreen(
       viewModel.setChatQuoteDraft(quote, composerOwner)
       composerFocusRequest++
     },
+    onOpenDocument = { link ->
+      documentPreviewTarget = ChatDocumentPreviewTarget(sourcePath = link.sourcePath, displayName = link.displayName, url = link.url)
+    },
     textSelection = textSelection,
     sessionActionsEnabled =
       pendingRunCount == 0 &&
@@ -1487,6 +1498,15 @@ internal fun ChatScreen(
           },
           onCopy = { text -> copyChatText(context, text) },
         )
+        documentPreviewTarget?.let { target ->
+          ChatDocumentPreviewSheet(
+            target = target,
+            viewModel = viewModel,
+            agentId = activeAgentId,
+            sessionKey = sessionKey,
+            onDismiss = { documentPreviewTarget = null },
+          )
+        }
       }
     },
     tabletopPanes = tabletopPanes,
@@ -2133,6 +2153,8 @@ private fun ChatMessageList(
   onQuestionDraftChanged: (ChatQuestionPrompt, (ChatQuestionDraft) -> ChatQuestionDraft) -> Unit,
   onSkipQuestion: (ChatQuestionPrompt) -> Unit,
   onQuoteMessage: (ChatQuoteDraft) -> Unit,
+  /** Opens a `MEDIA:` file card in the document preview sheet. */
+  onOpenDocument: (ChatDocumentLink) -> Unit = {},
   textSelection: ChatTextSelectionController,
   sessionActionsEnabled: Boolean,
   onRewindMessage: (String) -> Unit,
@@ -2541,6 +2563,7 @@ private fun ChatMessageList(
                                     senderLabel = item.message.senderLabel,
                                     disclosure = { disclosure(item.message) },
                                     onShowThinking = onShowThinkingDetail,
+                                    onOpenDocument = onOpenDocument,
                                   )
                                   // Only the turn's closing reply owns the action bar. Mid-chain
                                   // narration also carries text, but copy/share/retry belong to
@@ -2684,6 +2707,7 @@ private fun ChatMessageList(
                                 resolveInlineWidgetResource = resolveInlineWidgetResource,
                                 loadImageArtifact = loadImageArtifact,
                                 loadMediaArtifact = loadMediaArtifact,
+                                onOpenDocument = onOpenDocument,
                               )
                             }
 
@@ -3049,6 +3073,8 @@ internal fun ChatBubble(
   /** Keeps the block blur wrappers mounted for the live tail and frozen phases. */
   blockRevealKey: String? = null,
   blockRevealAnimate: Boolean = false,
+  /** Enables `MEDIA:` file cards for an assistant reply. */
+  onOpenDocument: ((ChatDocumentLink) -> Unit)? = null,
 ) {
   val normalizedRole = role.trim().lowercase(Locale.US)
   val isUser = normalizedRole == "user"
@@ -3222,6 +3248,14 @@ internal fun ChatBubble(
                       onExpandedChange = { userMessageExpanded = it },
                     )
                   }
+                  val openDocument = onOpenDocument.takeIf { !isUser }
+                  // A Gateway that converts `MEDIA:` lines into attachment parts
+                  // may keep the lines too; one card per file is enough.
+                  val attachmentNames =
+                    renderedContent
+                      .filter { part -> part.type == "file" }
+                      .mapNotNull { part -> part.fileName?.trim()?.takeIf(String::isNotEmpty) }
+                      .toSet()
                   renderedContent.forEach { part ->
                     when {
                       part.type == "thinking" -> {
@@ -3233,14 +3267,25 @@ internal fun ChatBubble(
                       }
 
                       part.type == "text" && !collapsibleUserText -> {
-                        ChatText(
-                          text = part.text.orEmpty(),
-                          textColor = ClawTheme.colors.text,
-                          isStreaming = live,
-                          centered = isUser,
-                          blockRevealKey = blockRevealKey,
-                          blockRevealAnimate = blockRevealAnimate,
-                        )
+                        if (openDocument == null) {
+                          ChatText(
+                            text = part.text.orEmpty(),
+                            textColor = ClawTheme.colors.text,
+                            isStreaming = live,
+                            centered = isUser,
+                            blockRevealKey = blockRevealKey,
+                            blockRevealAnimate = blockRevealAnimate,
+                          )
+                        } else {
+                          ChatDocumentAwareText(
+                            text = part.text.orEmpty(),
+                            isStreaming = live,
+                            blockRevealKey = blockRevealKey,
+                            blockRevealAnimate = blockRevealAnimate,
+                            hiddenDocumentNames = attachmentNames,
+                            onOpenDocument = openDocument,
+                          )
+                        }
                       }
 
                       part.type == "text" -> {}
@@ -3284,6 +3329,15 @@ internal fun ChatBubble(
                           resolverReady = inlineWidgetResolverReady,
                           resolveResource = resolveInlineWidgetResource,
                         )
+                      }
+
+                      part.type == "file" -> {
+                        val link = openDocument?.let { attachmentDocumentLink(part) }
+                        if (link != null) {
+                          ChatDocumentCard(link = link, onClick = { openDocument(link) })
+                        } else {
+                          Text(text = part.fileName ?: nativeString("Attachment"), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
+                        }
                       }
 
                       else -> {
@@ -3515,6 +3569,57 @@ private fun ChatText(
     blockRevealKey = blockRevealKey,
     blockRevealAnimate = blockRevealAnimate,
   )
+}
+
+/**
+ * Assistant text with its `MEDIA:` lines replaced by file cards in place.
+ * A reply without media keeps the plain Markdown path untouched.
+ */
+@Composable
+private fun ChatDocumentAwareText(
+  text: String,
+  isStreaming: Boolean,
+  blockRevealKey: String?,
+  blockRevealAnimate: Boolean,
+  hiddenDocumentNames: Set<String> = emptySet(),
+  onOpenDocument: (ChatDocumentLink) -> Unit,
+) {
+  val chunks = remember(text) { splitChatMediaLinks(text) }
+  val onlyChunk = chunks.singleOrNull()
+  if (onlyChunk is ChatTextChunk.Markdown) {
+    ChatText(
+      text = onlyChunk.text,
+      textColor = ClawTheme.colors.text,
+      isStreaming = isStreaming,
+      blockRevealKey = blockRevealKey,
+      blockRevealAnimate = blockRevealAnimate,
+    )
+    return
+  }
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    chunks.forEachIndexed { index, chunk ->
+      when (chunk) {
+        is ChatTextChunk.Markdown -> {
+          ChatText(
+            text = chunk.text,
+            textColor = ClawTheme.colors.text,
+            isStreaming = isStreaming,
+            blockRevealKey = blockRevealKey.takeIf { index == 0 },
+            blockRevealAnimate = blockRevealAnimate && index == 0,
+          )
+        }
+
+        is ChatTextChunk.Document -> {
+          if (chunk.link.displayName !in hiddenDocumentNames) {
+            ChatDocumentCard(
+              link = chunk.link,
+              onClick = { onOpenDocument(chunk.link) },
+            )
+          }
+        }
+      }
+    }
+  }
 }
 
 /** Detail sheet payload for a reasoning row: shared by the transcript and by folded step groups. */

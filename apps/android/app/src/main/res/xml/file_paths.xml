@@ -2,6 +2,7 @@
 <paths>
     <cache-path name="widget_exports" path="exports/" />
     <cache-path name="workspace_files" path="workspace-files/" />
+    <cache-path name="document_previews" path="document-previews/" />
     <cache-path name="camera_captures" path="camera/" />
     <cache-path name="update_packages" path="updates/" />
 </paths>

@@ -232,13 +232,11 @@ private val Int.sign: Int
       else -> 0
     }
 
-private const val SIDEBAR_SESSION_LIMIT = 12
 private val SidebarTopControlsHeight = SidebarControlHeight + 16.dp
 private val SidebarBottomBarHeight = SidebarControlHeight + 20.dp
 
 internal data class SidebarSessionPresentation(
   val recentSections: List<SessionSection>,
-  val canExpandRecent: Boolean,
 )
 
 internal fun sidebarRecentSessions(
@@ -257,20 +255,18 @@ internal fun sidebarRecentSessions(
 internal fun sidebarSessionPresentation(
   sessions: List<ChatSessionEntry>,
   knownGroups: List<String>,
-  expanded: Boolean,
   excludedSessionKeys: Set<String> = emptySet(),
 ): SidebarSessionPresentation {
   val activeSessions = sidebarRecentSessions(sessions)
   // Pins are no longer their own section; they stay in the single recent list and
   // sort to the top through sidebarRecentSessions, marked by the row's pin icon.
+  // The recent list is never folded: every session stays visible.
   val recent =
     activeSessions.filter { session ->
       session.key !in excludedSessionKeys
     }
-  val visibleRecent = if (expanded) recent else recent.take(SIDEBAR_SESSION_LIMIT)
   return SidebarSessionPresentation(
-    recentSections = groupSessionEntries(visibleRecent, knownGroups, separatePinned = false).filter { it.entries.isNotEmpty() },
-    canExpandRecent = recent.size > SIDEBAR_SESSION_LIMIT,
+    recentSections = groupSessionEntries(recent, knownGroups, separatePinned = false).filter { it.entries.isNotEmpty() },
   )
 }
 
@@ -529,7 +525,6 @@ internal fun OpenClawSidebar(
   }
   var pagesExpanded by rememberSaveable { mutableStateOf(true) }
   var pagesMenuMode by rememberSaveable { mutableStateOf(SidebarPagesMenuMode.Closed) }
-  var sessionsExpanded by rememberSaveable { mutableStateOf(false) }
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   // Session actions live in a long-press menu now, so the only remembered row
   // state is which session is waiting on a rename or delete confirmation.
@@ -538,7 +533,6 @@ internal fun OpenClawSidebar(
   var newGroupSessionTarget by remember { mutableStateOf<ChatSessionEntry?>(null) }
   var renameGroupTarget by remember { mutableStateOf<String?>(null) }
   var deleteGroupTarget by remember { mutableStateOf<String?>(null) }
-  var collapsedGroupNames by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogHostIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedCatalogWorkspaceIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val catalogSections = sidebarCatalogSections(catalogState.catalogs, expandedCatalogIds)
@@ -557,7 +551,6 @@ internal fun OpenClawSidebar(
     sidebarSessionPresentation(
       sessions = sessions,
       knownGroups = storedGroups,
-      expanded = sessionsExpanded,
       excludedSessionKeys = catalogSessionKeys,
     )
   val recentSections = recentPresentation.recentSections
@@ -941,59 +934,38 @@ internal fun OpenClawSidebar(
           } else {
             recentSections.forEach { section ->
               val sectionTitle = section.title
-              val sectionExpanded = sectionTitle == null || sectionTitle !in collapsedGroupNames
               sectionTitle?.let { title ->
                 SidebarGroupHeader(
                   title = title,
                   canManage = canMutateSessions && section.isCategory,
-                  expanded = sectionExpanded,
                   palette = palette,
-                  onToggle = {
-                    collapsedGroupNames =
-                      if (title in collapsedGroupNames) {
-                        collapsedGroupNames - title
-                      } else {
-                        collapsedGroupNames + title
-                      }
-                  },
                   onRename = { renameGroupTarget = title },
                   onDelete = { deleteGroupTarget = title },
                 )
               }
-              if (sectionExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                  section.entries.forEach { session ->
-                    SidebarSessionRow(
-                      session = session,
-                      selected = session.key == activeSessionKey,
-                      palette = palette,
-                      onClick = { onSelectSession(session) },
-                      menuContent =
-                        sidebarSessionMenu(
-                          session = session,
-                          canMutate = canMutateSessions,
-                          groups = knownGroupNames,
-                          onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
-                          onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
-                          onAssignGroup = { group -> setSessionGroup(session, group) },
-                          onNewGroup = { newGroupSessionTarget = session },
-                          onRename = { renameSessionTarget = session },
-                          onDelete = { deleteSessionTarget = session },
-                        ),
-                    )
-                  }
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                section.entries.forEach { session ->
+                  SidebarSessionRow(
+                    session = session,
+                    selected = session.key == activeSessionKey,
+                    palette = palette,
+                    onClick = { onSelectSession(session) },
+                    menuContent =
+                      sidebarSessionMenu(
+                        session = session,
+                        canMutate = canMutateSessions,
+                        groups = knownGroupNames,
+                        onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
+                        onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
+                        onAssignGroup = { group -> setSessionGroup(session, group) },
+                        onNewGroup = { newGroupSessionTarget = session },
+                        onRename = { renameSessionTarget = session },
+                        onDelete = { deleteSessionTarget = session },
+                      ),
+                  )
                 }
               }
             }
-          }
-          if (recentPresentation.canExpandRecent) {
-            SidebarActionRow(
-              label = nativeString(if (sessionsExpanded) "Show less" else "Show more"),
-              icon = MiuixIcons.Medium.MiuixChevronForward,
-              iconRotationZ = if (sessionsExpanded) -90f else 90f,
-              palette = palette,
-              onClick = { sessionsExpanded = !sessionsExpanded },
-            )
           }
         }
       }
@@ -1110,8 +1082,6 @@ internal fun OpenClawSidebar(
           renameGroupTarget = null
           val next = value.trim()
           if (next.isNotEmpty() && next != group) {
-            // Keep the collapsed state attached to the renamed group.
-            collapsedGroupNames = collapsedGroupNames.map { if (it == group) next else it }
             scope.launch { viewModel.renameChatSessionGroup(from = group, to = next) }
           }
         },
@@ -1133,7 +1103,6 @@ internal fun OpenClawSidebar(
           TextButton(
             onClick = {
               deleteGroupTarget = null
-              collapsedGroupNames = collapsedGroupNames - group
               scope.launch { viewModel.deleteChatSessionGroup(group) }
             },
           ) {

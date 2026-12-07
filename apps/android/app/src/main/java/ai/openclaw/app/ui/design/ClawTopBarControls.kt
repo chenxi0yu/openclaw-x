@@ -1,11 +1,14 @@
 package ai.openclaw.app.ui.design
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,23 +44,34 @@ internal fun ClawGlassTopBarButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
+  /** Press-and-drag material feedback, matching the sidebar's glass controls. */
+  pressFeedback: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
   val haptics = rememberClawHaptics()
   val rim = if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.55f)
+  val indication = if (pressFeedback) null else LocalIndication.current
+  val pressDrag = rememberClawPressDrag(glow = dark)
+  val interaction = remember { MutableInteractionSource() }
   Box(
     modifier =
       modifier
+        .then(if (pressFeedback) Modifier.clawPressDrag(pressDrag) else Modifier)
         .size(ClawTopBarButtonSize)
-        .clickable(enabled = enabled, role = Role.Button) {
+        .clickable(
+          enabled = enabled,
+          interactionSource = interaction,
+          indication = indication,
+          role = Role.Button,
+        ) {
           haptics.tap()
           onClick()
         }.semantics {
           role = Role.Button
           this.contentDescription = contentDescription
-        },
+        }.then(if (enabled && pressFeedback) pressDrag.modifier.then(pressDrag.gestureModifier) else Modifier),
     contentAlignment = Alignment.Center,
   ) {
     Box(

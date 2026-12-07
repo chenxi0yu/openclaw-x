@@ -236,6 +236,9 @@ fun ShellScreen(
         // Same for the share card, whose own layer turns the edge swipe into a
         // card dismissal instead of a drawer open.
         var chatSharePanelOpen by remember { mutableStateOf(false) }
+        // A full-pane document preview also owns the left edge; nothing behind
+        // it may be displaced by the drawer gesture.
+        var chatDocumentPreviewOpen by remember { mutableStateOf(false) }
         val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
         val openSidebar: () -> Unit = {
           if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.open() }
@@ -374,7 +377,7 @@ fun ShellScreen(
             sidebarBand = foldBounds.sidebarBand,
             gesturesEnabled = !sidebarRowDragging,
             edgeSwipeEnabled =
-              nav.activeTab == Tab.Chat && !chatSelectionMode && !chatSharePanelOpen,
+              nav.activeTab == Tab.Chat && !chatSelectionMode && !chatSharePanelOpen && !chatDocumentPreviewOpen,
             drawerContent = {
               OpenClawSidebar(
                 viewModel = viewModel,
@@ -459,6 +462,7 @@ fun ShellScreen(
                       if (active) closeSidebar()
                     },
                     onSharePanelChange = { active -> chatSharePanelOpen = active },
+                    onDocumentPreviewChange = { active -> chatDocumentPreviewOpen = active },
                   )
                 }
 

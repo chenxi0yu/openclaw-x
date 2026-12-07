@@ -16,6 +16,8 @@ data class GatewayAgentSummary(
   val avatar: String? = null,
   val avatarUrl: String? = null,
   val workspaceGit: Boolean = false,
+  /** Absolute gateway-side workspace root; resolves MEDIA file links. */
+  val workspace: String? = null,
   val kind: String? = null,
 )
 
@@ -35,6 +37,7 @@ private fun parseGatewayAgentSummary(item: JsonElement): GatewayAgentSummary? {
     avatar = identity?.get("avatar").asStringOrNull().normalizedAgentValue(),
     avatarUrl = identity?.get("avatarUrl").asStringOrNull().normalizedAgentValue(),
     workspaceGit = (agent["workspaceGit"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() == true,
+    workspace = agent["workspace"].asStringOrNull().normalizedAgentValue(),
   )
 }
 

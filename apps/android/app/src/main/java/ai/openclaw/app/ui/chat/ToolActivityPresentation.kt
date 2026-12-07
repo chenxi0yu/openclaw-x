@@ -130,6 +130,7 @@ internal fun toolTargetLabel(
         args.string("command")
           ?: args.string("cmd")
           ?: args.string("description")
+          ?: args.string("title")
       }
 
       CompletedToolKind.WebSearch -> {
@@ -148,6 +149,7 @@ internal fun toolTargetLabel(
           ?: args.string("url")
           ?: args.string("target")
           ?: args.string("description")
+          ?: args.string("title")
       }
     }
   return if (isFileToolKind(kind)) {
@@ -163,6 +165,26 @@ internal fun completedToolDisplayName(name: String): String =
     "cua_repl", "cua_repl.js" -> "Cua Repl.js"
     else -> readableToolName(name)
   }
+
+/**
+ * Gateways from 2026.12 send the short tool label ("Exec") as `title` and the
+ * human description ("Run echo hi") as `meta`. Older Gateways used `title` for
+ * the description itself, so only join when the title reads as the bare tool
+ * name; otherwise the old description stays the row text.
+ */
+internal fun toolActivityHeadline(
+  title: String?,
+  meta: String?,
+  name: String,
+): String? {
+  val label = title?.trim()?.takeIf(String::isNotEmpty)
+  val detail = meta?.trim()?.takeIf(String::isNotEmpty)
+  if (label == null) return detail
+  if (detail == null) return label
+  if (detail.equals(label, ignoreCase = true) || detail.startsWith("$label ", ignoreCase = true)) return detail
+  val displayName = completedToolDisplayName(name)
+  return if (label.equals(displayName, ignoreCase = true)) "$label · $detail" else label
+}
 
 internal fun completedToolGroupSummary(tools: List<ChatToolActivity>): String {
   val segments = mutableListOf<String>()

@@ -5,7 +5,7 @@ import ai.openclaw.app.SharedAttachmentKind
 import ai.openclaw.app.chat.CHAT_IMAGE_MAX_BASE64_CHARS
 import ai.openclaw.app.isStageableSharedAttachmentMimeType
 import ai.openclaw.app.node.JpegSizeLimiter
-import ai.openclaw.app.normalizeSharedAttachmentMimeType
+import ai.openclaw.app.resolveSharedAttachmentMimeType
 import ai.openclaw.app.sharedAttachmentKindForMimeType
 import android.content.ContentResolver
 import android.database.Cursor
@@ -50,7 +50,8 @@ internal fun loadPickedMediaOrDocumentAttachment(
   resolver: ContentResolver,
   uri: Uri,
 ): PendingAttachment {
-  val mimeType = normalizeSharedAttachmentMimeType(resolver.getType(uri))
+  val fileName = sharedAttachmentFileName(resolver, uri)
+  val mimeType = resolveSharedAttachmentMimeType(resolver.getType(uri), fileName)
   if (!isStageableSharedAttachmentMimeType(mimeType)) throw IllegalStateException("unsupported attachment")
   val kind = sharedAttachmentKindForMimeType(mimeType)
   if (kind == null || kind == SharedAttachmentKind.Image) throw IllegalStateException("unsupported attachment")
@@ -62,10 +63,13 @@ internal fun loadSharedAttachment(
   resolver: ContentResolver,
   attachment: SharedAttachment,
 ): PendingAttachment {
-  val providerMimeType = normalizeSharedAttachmentMimeType(resolver.getType(attachment.uri))
+  val fileName = sharedAttachmentFileName(resolver, attachment.uri)
+  val providerMimeType = resolveSharedAttachmentMimeType(resolver.getType(attachment.uri), fileName)
   val mimeType = providerMimeType ?: attachment.mimeType
   if (!isStageableSharedAttachmentMimeType(mimeType)) throw IllegalStateException("unsupported attachment")
   val kind = sharedAttachmentKindForMimeType(mimeType) ?: throw IllegalStateException("unsupported attachment")
+  // A generic provider type resolving to the same extension-derived type is the
+  // expected DocumentsUI case, not a provider that changed the attachment.
   if (providerMimeType != null && (kind != attachment.kind || mimeType != attachment.mimeType)) {
     throw IllegalStateException("attachment type changed")
   }
@@ -75,7 +79,7 @@ internal fun loadSharedAttachment(
   val bytes = readBoundedAttachmentBytes(resolver, attachment.uri, maxBytes)
   return PendingAttachment(
     id = attachment.uri.toString() + "#" + System.currentTimeMillis(),
-    fileName = sharedAttachmentFileName(resolver, attachment.uri),
+    fileName = fileName,
     mimeType = mimeType,
     base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
     videoThumbnailBase64 =
