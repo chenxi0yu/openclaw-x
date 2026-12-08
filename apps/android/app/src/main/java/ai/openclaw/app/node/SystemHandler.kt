@@ -120,8 +120,12 @@ internal fun buildSystemNotification(
 /** Handles system-level node.invoke commands implemented by Android services. */
 class SystemHandler internal constructor(
   private val poster: SystemNotificationPoster,
+  private val onPosted: ((SystemNotifyRequest) -> Unit)? = null,
 ) {
-  constructor(appContext: Context) : this(poster = AndroidSystemNotificationPoster(appContext))
+  internal constructor(
+    appContext: Context,
+    onPosted: ((SystemNotifyRequest) -> Unit)? = null,
+  ) : this(poster = AndroidSystemNotificationPoster(appContext), onPosted = onPosted)
 
   /** Posts an Android notification from the gateway system.notify command. */
   fun handleSystemNotify(paramsJson: String?): GatewaySession.InvokeResult {
@@ -139,6 +143,9 @@ class SystemHandler internal constructor(
     }
     return try {
       poster.post(params)
+      // The node command already owns the real notification; the app files the
+      // same event under the Inbox's node tab for history.
+      onPosted?.invoke(params)
       GatewaySession.InvokeResult.ok(null)
     } catch (_: SecurityException) {
       GatewaySession.InvokeResult.error(

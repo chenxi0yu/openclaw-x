@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -575,6 +576,7 @@ internal fun SidebarDrillActionRow(
 internal fun SidebarDrillOptionRow(
   label: String,
   selected: Boolean,
+  icon: ImageVector? = null,
   onClick: () -> Unit,
 ) {
   val colors = ClawTheme.colors
@@ -598,6 +600,14 @@ internal fun SidebarDrillOptionRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
+    icon?.let {
+      Icon(
+        imageVector = it,
+        contentDescription = null,
+        tint = if (selected) colors.primary else colors.textMuted,
+        modifier = Modifier.size(16.dp),
+      )
+    }
     Text(
       text = label,
       style = ClawTheme.type.body.copy(fontSize = 14.sp),
@@ -651,6 +661,7 @@ internal fun Modifier.sidebarDrillRowBounds(
 @Composable
 internal fun SidebarGroupHeader(
   title: String,
+  icon: ImageVector?,
   canManage: Boolean,
   palette: SidebarPalette,
   onRename: () -> Unit,
@@ -659,7 +670,7 @@ internal fun SidebarGroupHeader(
   val haptics = rememberClawHaptics()
   val menuTrigger = clawMorphTrigger(LocalClawMorphMenuHost.current)
   Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 24.dp, end = 4.dp),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
@@ -667,9 +678,22 @@ internal fun SidebarGroupHeader(
         Modifier
           .weight(1f)
           .heightIn(min = 40.dp)
-          .padding(horizontal = 4.dp),
+          .padding(end = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      // The glyph is the device-local category identity chosen in the category
+      // editor; the Gateway group catalog only carries the name. The fixed gap
+      // keeps the title column aligned with session titles whether or not a
+      // glyph is present (and left-aligns the glyph with session icons).
+      icon?.let {
+        Icon(
+          imageVector = it,
+          contentDescription = null,
+          tint = palette.muted,
+          modifier = Modifier.size(14.dp),
+        )
+      }
+      Spacer(Modifier.width(if (icon != null) 18.dp else 32.dp))
       Text(
         text = title,
         style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),

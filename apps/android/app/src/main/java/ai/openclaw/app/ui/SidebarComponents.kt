@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +107,9 @@ import top.yukonga.miuix.kmp.icon.extended.Timer as MiuixTimer
 
 internal val SidebarControlHeight = 40.dp
 
+/** Search + inbox controls sit a touch taller than the header buttons. */
+internal val SidebarBottomControlHeight = 46.dp
+
 @Composable
 internal fun sidebarSearchLabel(): String = nativeString("Search sessions")
 
@@ -116,6 +120,7 @@ internal fun SidebarSearchField(
   palette: SidebarPalette,
   modifier: Modifier = Modifier,
   backdrop: Backdrop? = null,
+  controlHeight: Dp = SidebarControlHeight,
 ) {
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
@@ -125,7 +130,7 @@ internal fun SidebarSearchField(
     modifier =
       Modifier
         .fillMaxWidth()
-        .height(SidebarControlHeight)
+        .height(controlHeight)
         .clip(shape)
         .then(
           if (backdrop != null) {

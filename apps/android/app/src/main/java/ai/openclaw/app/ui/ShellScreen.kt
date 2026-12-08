@@ -208,9 +208,46 @@ fun ShellScreen(
         viewModel.rememberShellLocation(nav.activeTab.name, nav.settingsRoute.name)
       }
       var commandOpen by rememberSaveable { mutableStateOf(false) }
+      var inboxOpen by rememberSaveable { mutableStateOf(false) }
+      var peopleOpen by rememberSaveable { mutableStateOf(false) }
+      var inboxWebPath by rememberSaveable { mutableStateOf<String?>(null) }
       var conversationScreenWasActive by rememberSaveable { mutableStateOf(false) }
       val pendingTrust by viewModel.pendingGatewayTrust.collectAsState()
       val pendingAppUpdate by viewModel.pendingAppUpdate.collectAsState()
+      val inboxNotifications by viewModel.inboxNotifications.collectAsState()
+      val gatewayPresence by viewModel.gatewayPresence.collectAsState()
+      val sessionPeopleCounts by viewModel.sessionPeopleCounts.collectAsState()
+      val controlPage by viewModel.gatewayControlPage.collectAsState()
+      // Blinks the chat header's drawer button when presence changes or a new
+      // notification lands; opening the sidebar acknowledges it.
+      var sidebarAttention by remember { mutableStateOf(false) }
+      var seenOnlineCount by remember { mutableStateOf<Int?>(null) }
+      var seenInboxNewestId by remember { mutableStateOf<String?>(null) }
+      var seenInboxCount by remember { mutableStateOf(0) }
+      LaunchedEffect(gatewayPresence.onlineCount) {
+        val count = gatewayPresence.onlineCount
+        // Only roster changes while connected count; the 0 -> 1 connect ramp
+        // (and the 1 -> 0 disconnect) must not blink.
+        seenOnlineCount?.let { previous ->
+          if (previous > 0 && count > 0 && count != previous) sidebarAttention = true
+        }
+        seenOnlineCount = count
+      }
+      LaunchedEffect(inboxNotifications.firstOrNull()?.id, inboxNotifications.size) {
+        val newestId = inboxNotifications.firstOrNull()?.id
+        val count = inboxNotifications.size
+        // Arrivals grow the ledger or push it against the cap; deletions only shrink it.
+        if (
+          seenInboxNewestId != null &&
+          newestId != null &&
+          newestId != seenInboxNewestId &&
+          count >= seenInboxCount
+        ) {
+          sidebarAttention = true
+        }
+        seenInboxNewestId = newestId
+        seenInboxCount = count
+      }
             // One launch-time update check, gated on the user's auto-check preference.
       // Reads the live pref at execution so a first-frame composition order can't
       // skip it; keyed on Unit so toggling the switch later never re-fires it.
@@ -241,6 +278,8 @@ fun ShellScreen(
         var chatDocumentPreviewOpen by remember { mutableStateOf(false) }
         val drawerScope = key(sidebarDrawerState) { rememberCoroutineScope() }
         val openSidebar: () -> Unit = {
+          // The blink is an unread prompt: showing the drawer acknowledges it.
+          sidebarAttention = false
           if (!permanentSidebar) drawerScope.launch { sidebarDrawerState.open() }
         }
         val closeSidebar: () -> Unit = {
@@ -422,6 +461,14 @@ fun ShellScreen(
                   closeSidebar()
                   viewModel.createSessionCatalogEntry(catalogId)
                 },
+                onOpenInbox = {
+                  viewModel.refreshChatInbox()
+                  inboxOpen = true
+                },
+                onOpenPeople = {
+                  viewModel.refreshChatPeople()
+                  peopleOpen = true
+                },
                 onSelectDestination = selectSidebarDestination,
               )
             },
@@ -453,6 +500,7 @@ fun ShellScreen(
                     tabletopPanes = foldBounds.tabletop,
                     features = features,
                     showSidebarButton = !permanentSidebar,
+                    sidebarAttention = sidebarAttention,
                     onOpenSidebar = openSidebar,
                     onOpenDashboard = nav::openSessionDashboard,
                     onOpenGatewaySettings = { nav.openSettingsRoute(SettingsRoute.Gateway) },
@@ -564,6 +612,59 @@ fun ShellScreen(
           pendingAppUpdate?.let { release ->
             // Shown shell-wide so a launch-time update prompt survives tab navigation.
             AppUpdateSheet(release = release, onDismiss = viewModel::dismissAppUpdate)
+          }
+
+          if (inboxOpen) {
+            // Hosted at the shell root so the card covers the whole screen even
+            // though its trigger lives inside the sidebar drawer.
+            InboxSheetHost(
+              notifications = inboxNotifications,
+              onDismiss = { inboxOpen = false },
+              onMarkRead = viewModel::markChatInboxRead,
+              onOpenSession = { sessionKey, agentId ->
+                // Navigation leaves the sidebar; hide it now under the sheet so
+                // the destination never appears with the drawer still open.
+                closeSidebar()
+                drawerScope.launch {
+                  // Let the card slide away before the destination replaces it.
+                  delay(260)
+                  viewModel.switchChatSession(sessionKey, agentId)
+                  nav.selectTab(Tab.Chat)
+                }
+              },
+              onOpenSettings = { route ->
+                closeSidebar()
+                drawerScope.launch {
+                  delay(260)
+                  nav.openSettingsRoute(route)
+                }
+              },
+              onOpenWeb = { path ->
+                closeSidebar()
+                drawerScope.launch {
+                  delay(260)
+                  inboxWebPath = path
+                }
+              },
+              onDelete = viewModel::dismissChatInboxNotification,
+            )
+          }
+
+          inboxWebPath?.let { path ->
+            InboxWebOverlay(
+              path = path,
+              page = controlPage,
+              onBack = { inboxWebPath = null },
+            )
+          }
+
+          if (peopleOpen) {
+            PresenceSheetHost(
+              presence = gatewayPresence,
+              sessionCounts = sessionPeopleCounts,
+              onDismiss = { peopleOpen = false },
+              loadAvatar = viewModel::loadChatInboxPersonAvatar,
+            )
           }
 
                   }

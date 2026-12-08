@@ -36,9 +36,12 @@ private val blurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODE
  * height here: the transcript is reverse-laid-out and pinned to the bottom,
  * so a growing row would shove the live answer around.
  */
-internal fun Modifier.chainRevealBlur(progress: Float): Modifier {
+internal fun Modifier.chainRevealBlur(
+  progress: Float,
+  maxBlurDp: Float = CHAIN_REVEAL_BLUR_DP,
+): Modifier {
   if (!blurSupported) return this
-  val radius = (1f - progress.coerceIn(0f, 1f)) * CHAIN_REVEAL_BLUR_DP
+  val radius = (1f - progress.coerceIn(0f, 1f)) * maxBlurDp
   return if (radius >= 0.5f) blur(radius.dp) else this
 }
 

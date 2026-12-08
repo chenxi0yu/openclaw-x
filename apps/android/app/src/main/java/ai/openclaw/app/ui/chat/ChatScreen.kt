@@ -25,6 +25,8 @@ import ai.openclaw.app.chat.ChatMessageContent
 import ai.openclaw.app.chat.ChatMessageCost
 import ai.openclaw.app.chat.ChatMessageUsage
 import ai.openclaw.app.chat.ChatOutboxItem
+import ai.openclaw.app.chat.ChatPlacementBranches
+import ai.openclaw.app.chat.ChatPlacementFolder
 import ai.openclaw.app.chat.ChatOutboxStatus
 import ai.openclaw.app.chat.ChatPendingToolCall
 import ai.openclaw.app.chat.ChatPermissionMode
@@ -45,6 +47,7 @@ import ai.openclaw.app.chat.SessionBranch
 import ai.openclaw.app.chat.VoiceNoteRecorderState
 import ai.openclaw.app.chat.chatOutboxQueueFailureText
 import ai.openclaw.app.chat.isTranscriptOnlyOpenClawAssistant
+import ai.openclaw.app.chat.placementFolderName
 import ai.openclaw.app.chat.questionsForSession
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.chat.resolveGatewayDefaultAgentId
@@ -419,6 +422,7 @@ internal fun ChatScreen(
   viewModel: MainViewModel,
   talkActive: Boolean,
   showSidebarButton: Boolean,
+  sidebarAttention: Boolean = false,
   onOpenSidebar: () -> Unit,
   onToggleTalk: () -> Unit,
   onOpenDashboard: (String) -> Unit,
@@ -581,6 +585,35 @@ internal fun ChatScreen(
   val headerCatalogState by viewModel.sessionCatalogState.collectAsState()
   // The startup draft has no session row of its own; read as a fresh conversation.
   val localNewChatDraft by viewModel.chatLocalNewChatDraft.collectAsState()
+  val newChatPlacement by viewModel.chatNewChatPlacement.collectAsState()
+  val categoryIcons by viewModel.categoryIcons.collectAsState()
+  var placementSheet by remember { mutableStateOf<ChatPlacementKind?>(null) }
+  var placementBranches by remember { mutableStateOf<ChatPlacementBranches?>(null) }
+  var placementGitUrl by remember(localNewChatDraft) { mutableStateOf("") }
+  var placementDraftFolders by remember(localNewChatDraft) { mutableStateOf<List<ChatPlacementFolder>>(emptyList()) }
+  val placementRepoRoot =
+    newChatPlacement.workspaceRepoRoot.ifBlank {
+      newChatPlacement.workspaceFolder.ifBlank { activeAgent?.workspace.orEmpty() }
+    }
+  val placementWorktreeLabel =
+    if (newChatPlacement.worktree) {
+      newChatPlacement.worktreeName.ifBlank { "新工作树" }
+    } else {
+      placementBranches?.headBranch ?: "当前检出"
+    }
+  LaunchedEffect(localNewChatDraft, activeAgentId, activeAgent?.workspace, newChatPlacement.workspaceFolder) {
+    if (localNewChatDraft) {
+      viewModel.seedChatNewPlacement(activeAgent?.workspace)
+    }
+  }
+  LaunchedEffect(localNewChatDraft, activeGatewayStableId, placementRepoRoot) {
+    if (!localNewChatDraft || placementRepoRoot.isBlank()) {
+      placementBranches = null
+      return@LaunchedEffect
+    }
+    placementBranches =
+      runCatching { viewModel.loadChatPlacementBranches(placementRepoRoot) }.getOrNull()
+  }
   val activeSessionTitle =
     if (localNewChatDraft) {
       nativeString("New chat")
@@ -1168,7 +1201,8 @@ internal fun ChatScreen(
         enabled = newChatInWorktreeEnabled,
         onClick = {
           detailsExpanded = false
-          startNewChat(true)
+          if (!localNewChatDraft) startNewChat(false)
+          placementSheet = ChatPlacementKind.Worktree
         },
       )
     }
@@ -1180,6 +1214,7 @@ internal fun ChatScreen(
       sessionTitle = activeSessionTitle,
       sessionColor = activeSession?.color,
       showSidebarButton = showSidebarButton,
+      sidebarAttention = sidebarAttention,
       onOpenSidebar = {
         dismissDetails()
         onOpenSidebar()
@@ -1507,6 +1542,31 @@ internal fun ChatScreen(
             onDismiss = { documentPreviewTarget = null },
           )
         }
+        ChatPlacementSheetHost(
+          initial = placementSheet,
+          selection = newChatPlacement,
+          agentWorkspace = activeAgent?.workspace.orEmpty(),
+          onUpdate = viewModel::updateChatNewPlacement,
+          onDismiss = { placementSheet = null },
+          loadDevices = viewModel::loadChatPlacementDevices,
+          loadProjects = viewModel::loadChatPlacementProjects,
+          loadBranches = viewModel::loadChatPlacementBranches,
+          loadFolders = viewModel::loadChatPlacementFolders,
+          cloneProject = viewModel::cloneChatPlacementProject,
+          loadGroups = viewModel::loadChatSessionGroups,
+          categoryIcons = categoryIcons,
+          setCategoryIcon = viewModel::setChatCategoryIcon,
+          createGroup = viewModel::addChatSessionGroup,
+          renameGroup = viewModel::renameChatSessionGroup,
+          deleteGroup = viewModel::deleteChatSessionGroup,
+          gitUrlDraft = placementGitUrl,
+          onGitUrlDraftChange = { placementGitUrl = it },
+          draftFolders = placementDraftFolders,
+          onFolderSelected = { folder ->
+            placementDraftFolders =
+              (listOf(folder) + placementDraftFolders.filterNot { it.path == folder.path }).take(8)
+          },
+        )
       }
     },
     tabletopPanes = tabletopPanes,
@@ -1516,7 +1576,18 @@ internal fun ChatScreen(
       if ((!compactHeight || tabletop) && !detailsExpanded) headerContent { detailsExpanded = false }
     },
   ) { compactHeight, tabletop ->
-    ChatComposer(
+    Column(modifier = Modifier.fillMaxWidth()) {
+      if (localNewChatDraft) {
+        ChatPlacementBar(
+          selection = newChatPlacement,
+          categoryIcon = placementCategoryIcon(categoryIcons[newChatPlacement.category]),
+          worktreeLabel = placementWorktreeLabel,
+          workspaceFallbackLabel = activeAgent?.workspace?.let(::placementFolderName).orEmpty(),
+          enabled = !sessionCreating && !gatewayOffline,
+          onOpen = { placementSheet = it },
+        )
+      }
+      ChatComposer(
       compactHeight = compactHeight,
       detailsExpanded = detailsExpanded,
       onDetailsExpandedChange = { detailsExpanded = it },
@@ -1729,6 +1800,7 @@ internal fun ChatScreen(
       onClearQuote = { viewModel.setChatQuoteDraft(null, composerOwner) },
       focusRequestId = composerFocusRequest,
     )
+    }
   }
 
   annotationTarget?.let { target ->
@@ -1929,6 +2001,7 @@ private fun ChatHeader(
   sessionTitle: String,
   sessionColor: String?,
   showSidebarButton: Boolean,
+  sidebarAttention: Boolean = false,
   onOpenSidebar: () -> Unit,
   onNewChat: () -> Unit,
   healthOk: Boolean,
@@ -1963,6 +2036,21 @@ private fun ChatHeader(
       healthOk -> ClawTheme.colors.success
       else -> ClawTheme.colors.danger
     }
+  // Presence changes and fresh notifications blink the drawer button until the
+  // operator opens the sidebar.
+  val attentionPulse = rememberInfiniteTransition(label = "sidebarAttention")
+  // Read the state in the draw lambda so the blink never triggers recomposition.
+  val attentionAlpha =
+    attentionPulse.animateFloat(
+      initialValue = 1f,
+      targetValue = 0.35f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "sidebarAttentionAlpha",
+    )
 
   Box(
     modifier =
@@ -1998,13 +2086,20 @@ private fun ChatHeader(
       contentAlignment = Alignment.Center,
     ) {
       if (showSidebarButton) {
-        ClawCircularIconButton(
-          icon = Icons.Default.Menu,
-          contentDescription = nativeString("Show Sidebar"),
-          onClick = onOpenSidebar,
-          hazeState = hazeState,
-          backdrop = backdrop,
-        )
+        Box(
+          modifier =
+            Modifier.graphicsLayer {
+              alpha = if (sidebarAttention) attentionAlpha.value else 1f
+            },
+        ) {
+          ClawCircularIconButton(
+            icon = Icons.Default.Menu,
+            contentDescription = nativeString("Show Sidebar"),
+            onClick = onOpenSidebar,
+            hazeState = hazeState,
+            backdrop = backdrop,
+          )
+        }
       }
     }
     Row(

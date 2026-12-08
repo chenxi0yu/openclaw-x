@@ -661,6 +661,11 @@ class ChatController internal constructor(
   val localNewChatDraft: StateFlow<Boolean> = pendingLocalNewChat.asStateFlow()
   private var lastCreatedInitialRunId: String? = null
 
+  // Place chosen on the New chat page: gateway host or node, workspace, worktree.
+  // Applied once when the draft's first send creates its gateway session.
+  private val _newChatPlacement = MutableStateFlow(ChatPlacementSelection())
+  val newChatPlacement: StateFlow<ChatPlacementSelection> = _newChatPlacement.asStateFlow()
+
   private fun projectLocalSessionTitles(
     entries: List<ChatSessionEntry>,
     binding: MainSessionBinding?,
@@ -1570,7 +1575,7 @@ class ChatController internal constructor(
   suspend fun registerSessionGroup(group: String) {
     val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return
     try {
-      val existing = listSessionGroups()
+      val existing = loadSessionGroups()
       if (existing.any { it.equals(groupName, ignoreCase = true) }) return
       val params =
         buildJsonObject {
@@ -1611,7 +1616,8 @@ class ChatController internal constructor(
   }
 
   /** Names known to the gateway, including groups that hold no sessions. */
-  private suspend fun listSessionGroups(): List<String> {
+  /** Reads the Gateway group catalog, the same source the sidebar and Control UI use. */
+  suspend fun loadSessionGroups(): List<String> {
     val result = requestGateway("sessions.groups.list", "{}")
     val groups =
       runCatching {
@@ -2673,6 +2679,7 @@ class ChatController internal constructor(
   fun beginLocalNewChat() {
     synchronized(gatewayScopeApplyLock) {
       pendingLocalNewChat.value = true
+      _newChatPlacement.value = ChatPlacementSelection()
       // Fence history loads already in flight for the previous session; later loads
       // stay blank while the draft is active (gated at history application).
       historyLoadGeneration.incrementAndGet()
@@ -2683,6 +2690,74 @@ class ChatController internal constructor(
       clearLiveRunUi()
       updateErrorText(null)
     }
+  }
+
+  /**
+   * Seeds the draft's default workspace and remembered category once the active
+   * agent is known. A real selection made on the New chat page is never overwritten.
+   */
+  fun seedNewChatPlacement(
+    workspace: String?,
+    category: String? = null,
+  ) {
+    val folder = workspace?.trim().orEmpty()
+    val categoryName = category?.trim().orEmpty()
+    if (folder.isEmpty() && categoryName.isEmpty()) return
+    synchronized(gatewayScopeApplyLock) {
+      val current = _newChatPlacement.value
+      val nextFolder = current.workspaceFolder.ifBlank { folder }
+      val nextCategory = current.category.ifBlank { categoryName }
+      if (nextFolder == current.workspaceFolder && nextCategory == current.category) return
+      _newChatPlacement.value =
+        current.copy(
+          workspaceFolder = nextFolder,
+          workspaceLabel = current.workspaceLabel.ifBlank { placementFolderName(nextFolder) },
+          category = nextCategory,
+        )
+    }
+  }
+
+  fun updateNewChatPlacement(selection: ChatPlacementSelection) {
+    _newChatPlacement.value = selection
+  }
+
+  suspend fun loadPlacementDevices(): List<ChatPlacementDevice> =
+    parsePlacementEnvironments(json.parseToJsonElement(requestGateway("environments.list", null)))
+
+  suspend fun loadPlacementProjects(): ChatPlacementProjects =
+    parsePlacementProjects(
+      json.parseToJsonElement(
+        requestGateway("projects.list", buildJsonObject { put("includeObserved", JsonPrimitive(true)) }.toString()),
+      ),
+    )
+
+  suspend fun loadPlacementFolders(path: String?): ChatPlacementFolders {
+    val params =
+      buildJsonObject {
+        path?.trim()?.takeIf(String::isNotEmpty)?.let { put("path", JsonPrimitive(it)) }
+      }
+    return parsePlacementFolders(
+      json.parseToJsonElement(requestGateway("fs.listDir", params.toString())),
+    )
+  }
+
+  suspend fun loadPlacementBranches(repoRoot: String): ChatPlacementBranches {
+    val params =
+      buildJsonObject {
+        put("repoRoot", JsonPrimitive(repoRoot))
+        put("includeRepositoryStatus", JsonPrimitive(true))
+      }
+    return parsePlacementBranches(
+      json.parseToJsonElement(requestGateway("worktrees.branches", params.toString())),
+    )
+  }
+
+  /** Clones a Git repository as a Gateway project and returns its registry row. */
+  suspend fun clonePlacementProject(gitUrl: String): ChatPlacementProject {
+    val params = buildJsonObject { put("gitUrl", JsonPrimitive(gitUrl.trim())) }
+    val response = requestGateway("projects.add", params.toString())
+    return parsePlacementProject(json.parseToJsonElement(response))
+      ?: throw IllegalStateException("projects.add returned no project")
   }
 
   /** Starts a fresh chat for the active gateway session key. */
@@ -2711,7 +2786,12 @@ class ChatController internal constructor(
   private suspend fun ensureDraftSessionForSettings(sessionKey: String): String? {
     val key = normalizeRequestedSessionKey(sessionKey)
     if (!pendingLocalNewChat.value || key != normalizeRequestedSessionKey(_sessionKey.value)) return key
-    return startNewChatAwait()
+    // A settings write can create the draft before its first message; keep the
+    // category chosen on the New chat page attached to that early session.
+    val category = _newChatPlacement.value.category.trim()
+    return startNewChatAwait(
+      placement = ChatPlacementSelection(category = category).takeIf { category.isNotEmpty() },
+    )
   }
 
   /** Starts a fresh chat and returns the created session key, or null on failure. */
@@ -2722,6 +2802,7 @@ class ChatController internal constructor(
     initialThinkingLevel: String? = null,
     initialAttachments: List<OutgoingAttachment> = emptyList(),
     initialIdempotencyKey: String? = null,
+    placement: ChatPlacementSelection? = null,
   ): String? {
     val createContext = currentCoroutineContext()
     createContext.ensureActive()
@@ -2768,12 +2849,24 @@ class ChatController internal constructor(
       return result
     }
     val normalizedCatalogId = catalogId?.trim()?.takeIf(String::isNotEmpty)
+    val draftPlacement = placement?.takeIf { normalizedCatalogId == null && it != ChatPlacementSelection() }
+    val nodePlacement = draftPlacement?.takeIf { it.deviceId.isNotBlank() }
+    val placedMessage = initialMessage?.trim()?.takeIf(String::isNotEmpty)
+    // A node owns the session at run time, so it must exist and be dispatched
+    // before its first turn; the Gateway requires a session-owned worktree.
+    val dispatchBeforeSend = nodePlacement != null && placedMessage != null
+    if (nodePlacement != null && draftPlacement.worktree != true) {
+      // The Gateway only dispatches sessions that own a managed worktree.
+      updateErrorText("使用设备时需要先开启工作树。")
+      return null
+    }
     return try {
       applyIfCurrent {
         createContext.ensureActive()
         updateErrorText(null)
       } ?: return null
       if (lease == null) throw GatewayRequestNotEnqueued("not connected")
+      val effectiveWorktree = worktree || (draftPlacement?.worktree == true)
       val inheritParent =
         synchronized(gatewayScopeApplyLock) {
           // Only explicit worktree requests retain their parent, so the creation
@@ -2785,33 +2878,32 @@ class ChatController internal constructor(
       val params =
         buildJsonObject {
           put("agentId", JsonPrimitive(ownerAgentId))
-          initialMessage
-            ?.trim()
-            ?.takeIf(String::isNotEmpty)
-            ?.let { put("message", JsonPrimitive(it)) }
+          if (!dispatchBeforeSend) {
+            placedMessage?.let { put("message", JsonPrimitive(it)) }
+            initialIdempotencyKey
+              ?.trim()
+              ?.takeIf(String::isNotEmpty)
+              ?.let { put("idempotencyKey", JsonPrimitive(it)) }
+            if (initialAttachments.isNotEmpty()) {
+              put(
+                "attachments",
+                JsonArray(
+                  initialAttachments.map { attachment ->
+                    buildJsonObject {
+                      put("type", JsonPrimitive(attachment.type))
+                      put("mimeType", JsonPrimitive(attachment.mimeType))
+                      put("fileName", JsonPrimitive(attachment.fileName))
+                      put("content", JsonPrimitive(attachment.base64))
+                    }
+                  },
+                ),
+              )
+            }
+          }
           initialThinkingLevel
             ?.trim()
             ?.takeIf(String::isNotEmpty)
             ?.let { put("thinkingLevel", JsonPrimitive(it)) }
-          initialIdempotencyKey
-            ?.trim()
-            ?.takeIf(String::isNotEmpty)
-            ?.let { put("idempotencyKey", JsonPrimitive(it)) }
-          if (initialAttachments.isNotEmpty()) {
-            put(
-              "attachments",
-              JsonArray(
-                initialAttachments.map { attachment ->
-                  buildJsonObject {
-                    put("type", JsonPrimitive(attachment.type))
-                    put("mimeType", JsonPrimitive(attachment.mimeType))
-                    put("fileName", JsonPrimitive(attachment.fileName))
-                    put("content", JsonPrimitive(attachment.base64))
-                  }
-                },
-              ),
-            )
-          }
           if (normalizedCatalogId != null) {
             put("catalogId", JsonPrimitive(normalizedCatalogId))
           } else {
@@ -2819,18 +2911,70 @@ class ChatController internal constructor(
               put("parentSessionKey", JsonPrimitive(parentKey))
               put("emitCommandHooks", JsonPrimitive(true))
               put("succeedsParent", JsonPrimitive(false))
-            } else if (!worktree) {
+            } else if (!effectiveWorktree) {
               // Parentless New still announces itself so plugin session-start
               // hooks keep firing; the gateway accepts hooks without lineage.
               put("emitCommandHooks", JsonPrimitive(true))
             }
-            if (worktree) put("worktree", JsonPrimitive(true))
+          }
+          draftPlacement?.let { selected ->
+            placementCreateParams(selected).forEach { (key, value) -> put(key, JsonPrimitive(value)) }
+          }
+          if (draftPlacement == null && effectiveWorktree) {
+            put("worktree", JsonPrimitive(true))
           }
         }
       val res = requestSessionCreate(createGatewayScope, params, lease)
       val createdKey = parseCreatedSessionKey(json, res) ?: parentKey
       val initialRunId =
-        if (initialMessage != null) {
+        if (dispatchBeforeSend) {
+          val target = checkNotNull(nodePlacement)
+          val sendRes =
+            try {
+              dispatchDraftSessionToNode(
+                gatewayId = createGatewayScope?.gatewayId,
+                sessionKey = createdKey,
+                agentId = ownerAgentId,
+                deviceId = target.deviceId,
+              )
+              val sendParams =
+                buildJsonObject {
+                  put("key", JsonPrimitive(createdKey))
+                  put("agentId", JsonPrimitive(ownerAgentId))
+                  put("message", JsonPrimitive(checkNotNull(placedMessage)))
+                  if (initialAttachments.isNotEmpty()) {
+                    put(
+                      "attachments",
+                      JsonArray(
+                        initialAttachments.map { attachment ->
+                          buildJsonObject {
+                            put("type", JsonPrimitive(attachment.type))
+                            put("mimeType", JsonPrimitive(attachment.mimeType))
+                            put("fileName", JsonPrimitive(attachment.fileName))
+                            put("content", JsonPrimitive(attachment.base64))
+                          }
+                        },
+                      ),
+                    )
+                  }
+                  initialIdempotencyKey
+                    ?.trim()
+                    ?.takeIf(String::isNotEmpty)
+                    ?.let { put("idempotencyKey", JsonPrimitive(it)) }
+                }
+              requestGatewayBound(createGatewayScope?.gatewayId, "sessions.send", sendParams.toString())
+            } catch (err: Throwable) {
+              discardPlacedDraftSession(createGatewayScope?.gatewayId, createdKey, ownerAgentId)
+              throw err
+            }
+          runCatching {
+            json
+              .parseToJsonElement(sendRes)
+              .jsonObject["runId"]
+              ?.jsonPrimitive
+              ?.contentOrNull
+          }.getOrNull()?.trim()?.takeIf(String::isNotEmpty)
+        } else if (placedMessage != null) {
           runCatching {
             json
               .parseToJsonElement(res)
@@ -2844,7 +2988,7 @@ class ChatController internal constructor(
       // A plain New is a draft: keep its empty row out of the session list until the
       // first turn actually exists. Catalog continuations start from an existing thread.
       val isDraftSession =
-        initialMessage == null && normalizedCatalogId == null && createdKey != parentKey
+        placedMessage == null && normalizedCatalogId == null && createdKey != parentKey
       val generation =
         applyIfCurrent {
           createContext.ensureActive()
@@ -3685,6 +3829,7 @@ class ChatController internal constructor(
             initialThinkingLevel = initialThinking,
             initialAttachments = attachments,
             initialIdempotencyKey = initialIdempotencyKey,
+            placement = _newChatPlacement.value,
           ) == null
         ) {
           // The draft outlived a failed create; the composer restores the text on `false`.
@@ -9096,6 +9241,75 @@ class ChatController internal constructor(
   }
 
   private fun currentCacheScope(): ChatCacheScope? = normalizedChatCacheScope(cacheScope())
+
+  /**
+   * Moves a freshly created draft session onto a paired node and waits until that
+   * placement owns the session. Device-hosted sessions run on the node's copy of
+   * a managed worktree, so the create call already requested one.
+   */
+  private suspend fun dispatchDraftSessionToNode(
+    gatewayId: String?,
+    sessionKey: String,
+    agentId: String,
+    deviceId: String,
+  ) {
+    val dispatchParams =
+      buildJsonObject {
+        put("key", JsonPrimitive(sessionKey))
+        put("agentId", JsonPrimitive(agentId))
+        put("deviceId", JsonPrimitive(deviceId))
+      }
+    requestGatewayBound(gatewayId, "sessions.dispatch", dispatchParams.toString())
+    val describeParams =
+      buildJsonObject {
+        put("key", JsonPrimitive(sessionKey))
+        put("agentId", JsonPrimitive(agentId))
+      }
+    repeat(60) {
+      val described = requestGatewayBound(gatewayId, "sessions.describe", describeParams.toString())
+      val state =
+        runCatching {
+          json
+            .parseToJsonElement(described)
+            .jsonObject["session"]
+            ?.jsonObject
+            ?.get("placement")
+            ?.jsonObject
+            ?.get("state")
+            ?.jsonPrimitive
+            ?.contentOrNull
+        }.getOrNull()
+      when (state) {
+        "active" -> return
+        "failed", "reclaimed" -> throw IllegalStateException("设备上的会话未能启动，请重试。")
+      }
+      delay(500)
+    }
+    throw IllegalStateException("等待设备启动会话超时，请重试。")
+  }
+
+  /** Removes an empty placed session after its first turn failed to start. */
+  private suspend fun discardPlacedDraftSession(
+    gatewayId: String?,
+    sessionKey: String,
+    agentId: String,
+  ) {
+    val archiveParams =
+      buildJsonObject {
+        put("key", JsonPrimitive(sessionKey))
+        put("agentId", JsonPrimitive(agentId))
+        put("archived", JsonPrimitive(true))
+      }
+    runCatching { requestGatewayBound(gatewayId, "sessions.patch", archiveParams.toString()) }
+    val deleteParams =
+      buildJsonObject {
+        put("key", JsonPrimitive(sessionKey))
+        put("agentId", JsonPrimitive(agentId))
+        put("deleteTranscript", JsonPrimitive(true))
+        put("archivedOnly", JsonPrimitive(true))
+      }
+    runCatching { requestGatewayBound(gatewayId, "sessions.delete", deleteParams.toString()) }
+  }
 
   private fun isSessionModelSelectionLocked(key: SessionSettingsKey): Boolean =
     (

@@ -12,6 +12,13 @@ import ai.openclaw.app.chat.ChatProgressCard
 import ai.openclaw.app.chat.ChatQuestionDraft
 import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatPlacementBranches
+import ai.openclaw.app.chat.ChatPlacementDevice
+import ai.openclaw.app.chat.ChatPlacementFolders
+import ai.openclaw.app.chat.ChatPlacementProject
+import ai.openclaw.app.chat.ChatPlacementProjects
+import ai.openclaw.app.chat.ChatPlacementSelection
+import ai.openclaw.app.chat.mergePlacementCategories
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatTranscriptAnchorState
@@ -26,6 +33,7 @@ import ai.openclaw.app.chat.defaultChatThinkingLevelSelection
 import ai.openclaw.app.chat.resolveChatComposerOwner
 import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewayMediaKind
+import ai.openclaw.app.gateway.GatewayPresenceSummary
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewayUpdateAvailableSummary
@@ -527,6 +535,14 @@ class MainViewModel private constructor(
   val remoteAddress: StateFlow<String?> = runtimeState(initial = null) { it.remoteAddress }
   val gatewayVersion: StateFlow<String?> = runtimeState(initial = null) { it.gatewayVersion }
   val gatewayUpdateAvailable: StateFlow<GatewayUpdateAvailableSummary?> = runtimeState(initial = null) { it.gatewayUpdateAvailable }
+  val gatewayPresence: StateFlow<GatewayPresenceSummary> =
+    runtimeState(initial = GatewayPresenceSummary()) { it.gatewayPresence }
+  val sessionPeopleCounts: StateFlow<Map<String, Int>> =
+    runtimeState(initial = emptyMap()) { it.sessionPeopleCounts }
+
+  fun refreshChatPeople() {
+    runtimeRef.value?.refreshChatPeople()
+  }
   val modelCatalog: StateFlow<List<GatewayModelSummary>> = runtimeState(initial = emptyList()) { it.modelCatalog }
   val providerModelCatalog: StateFlow<List<GatewayModelSummary>> = runtimeState(initial = emptyList()) { it.providerModelCatalog }
   val providerModelCatalogRefreshing: StateFlow<Boolean> = runtimeState(initial = false) { it.providerModelCatalogRefreshing }
@@ -535,6 +551,24 @@ class MainViewModel private constructor(
   val modelFavorites: StateFlow<List<String>> = prefs.modelFavorites
   val modelRecents: StateFlow<List<String>> = prefs.modelRecents
   val sessionCustomGroups: StateFlow<List<String>> = prefs.sessionCustomGroups
+  val categoryIcons: StateFlow<Map<String, String>> = prefs.categoryIcons
+  val inboxNotifications: StateFlow<List<InboxNotification>> = prefs.inboxNotifications
+
+  fun markChatInboxRead() {
+    prefs.markInboxNotificationsRead()
+  }
+
+  fun dismissChatInboxNotification(id: String) {
+    prefs.dismissInboxNotification(id)
+  }
+
+  internal suspend fun loadChatInboxPersonAvatar(profileId: String): GatewayProfileAvatarImage? =
+    ensureRuntime().loadInboxPersonAvatar(profileId)
+
+  /** Rebuilds catch-up items on open so overdue cron attention is never stale. */
+  fun refreshChatInbox() {
+    runtimeRef.value?.refreshChatInbox()
+  }
   val sidebarPageOrder: StateFlow<List<String>> = prefs.sidebarPageOrder
   val sidebarVisiblePages: StateFlow<List<String>> = prefs.sidebarVisiblePages
   val sessionCatalogAvailable: StateFlow<Boolean> =
@@ -750,6 +784,8 @@ class MainViewModel private constructor(
   val chatProgressCard: StateFlow<ChatProgressCard?> = runtimeState(initial = null) { it.chatProgressCard }
   val chatSessions: StateFlow<List<ChatSessionEntry>> = runtimeState(initial = emptyList()) { it.chatSessions }
   val chatLocalNewChatDraft: StateFlow<Boolean> = runtimeState(initial = false) { it.chatLocalNewChatDraft }
+  val chatNewChatPlacement: StateFlow<ChatPlacementSelection> =
+    runtimeState(initial = ChatPlacementSelection()) { it.chatNewChatPlacement }
   val chatSwarmGroups: StateFlow<List<ChatSwarmGroup>> = runtimeState(initial = emptyList()) { it.chatSwarmGroups }
   val chatSessionBranches: StateFlow<List<SessionBranch>> = runtimeState(initial = emptyList()) { it.chatSessionBranches }
   val chatSessionBranchesLoading: StateFlow<Boolean> = runtimeState(initial = false) { it.chatSessionBranchesLoading }
@@ -1855,12 +1891,22 @@ class MainViewModel private constructor(
     val stored = prefs.sessionCustomGroups.value
     // Web semantics: replace a stored name in place, otherwise remember the new name.
     prefs.setSessionCustomGroups(if (from in stored) stored.map { if (it == from) to else it } else stored + to)
+    prefs.renameCategoryIcon(from = from, to = to)
     ensureRuntime().renameChatSessionGroup(from = from, to = to)
   }
 
   suspend fun deleteChatSessionGroup(group: String) {
     prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value.filterNot { it == group })
+    prefs.removeCategoryIcon(group)
     ensureRuntime().dissolveChatSessionGroup(group)
+  }
+
+  /** Device-local category glyph; never part of the Gateway group catalog. */
+  fun setChatCategoryIcon(
+    category: String,
+    iconKey: String?,
+  ) {
+    prefs.setCategoryIcon(category, iconKey)
   }
 
   suspend fun forkChatSession(
@@ -2162,6 +2208,37 @@ class MainViewModel private constructor(
 
   fun startNewChat(worktree: Boolean = false) {
     ensureRuntime().startNewChat(worktree = worktree)
+  }
+
+  fun seedChatNewPlacement(workspace: String?) {
+    runtimeRef.value?.seedChatNewPlacement(workspace, prefs.newChatCategory.value)
+  }
+
+  fun updateChatNewPlacement(selection: ChatPlacementSelection) {
+    // The category pill is a remembered preference: the next New chat starts with it.
+    prefs.setNewChatCategory(selection.category)
+    runtimeRef.value?.updateChatNewPlacement(selection)
+  }
+
+  suspend fun loadChatPlacementDevices(): List<ChatPlacementDevice> =
+    ensureRuntime().loadChatPlacementDevices()
+
+  suspend fun loadChatPlacementProjects(): ChatPlacementProjects =
+    ensureRuntime().loadChatPlacementProjects()
+
+  suspend fun loadChatPlacementFolders(path: String?): ChatPlacementFolders =
+    ensureRuntime().loadChatPlacementFolders(path)
+
+  suspend fun loadChatPlacementBranches(repoRoot: String): ChatPlacementBranches =
+    ensureRuntime().loadChatPlacementBranches(repoRoot)
+
+  suspend fun cloneChatPlacementProject(gitUrl: String): ChatPlacementProject =
+    ensureRuntime().cloneChatPlacementProject(gitUrl)
+
+  /** Gateway group catalog merged with locally remembered names for the category sheet. */
+  suspend fun loadChatSessionGroups(): List<String> {
+    val gatewayGroups = runCatching { ensureRuntime().loadChatSessionGroups() }.getOrDefault(emptyList())
+    return mergePlacementCategories(gatewayGroups, prefs.sessionCustomGroups.value)
   }
 
   fun refreshChatCommands() {

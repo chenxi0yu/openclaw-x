@@ -8,6 +8,7 @@ import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogState
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.ui.chat.placementCategoryIcon
 import ai.openclaw.app.defaultSidebarPageOrder
 import ai.openclaw.app.defaultSidebarVisiblePages
 import ai.openclaw.app.i18n.nativeString
@@ -135,6 +136,7 @@ import top.yukonga.miuix.kmp.icon.extended.AddFolder as MiuixAddFolder
 import top.yukonga.miuix.kmp.icon.extended.All as MiuixAll
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
+import top.yukonga.miuix.kmp.icon.extended.Contacts as MiuixContacts
 import top.yukonga.miuix.kmp.icon.extended.Delete as MiuixDelete
 import top.yukonga.miuix.kmp.icon.extended.Edit as MiuixEdit
 import top.yukonga.miuix.kmp.icon.extended.Email as MiuixEmail
@@ -233,7 +235,7 @@ private val Int.sign: Int
     }
 
 private val SidebarTopControlsHeight = SidebarControlHeight + 16.dp
-private val SidebarBottomBarHeight = SidebarControlHeight + 20.dp
+private val SidebarBottomBarHeight = SidebarBottomControlHeight + 20.dp
 
 internal data class SidebarSessionPresentation(
   val recentSections: List<SessionSection>,
@@ -483,6 +485,8 @@ internal fun OpenClawSidebar(
   onSelectSession: (ChatSessionEntry) -> Unit,
   onSelectCatalogSession: (SessionCatalogEntry) -> Unit,
   onCreateCatalogSession: (String) -> Unit,
+  onOpenInbox: () -> Unit,
+  onOpenPeople: () -> Unit,
   onSelectDestination: (SidebarDestination) -> Unit,
   rowHostBand: IntRect? = null,
 ) {
@@ -504,6 +508,10 @@ internal fun OpenClawSidebar(
   val rowHost = remember { SidebarRowHost() }
   val agentPicker = agentPickerState(agents, selectedAgentId)
   val storedGroups by viewModel.sessionCustomGroups.collectAsState()
+  val categoryIcons by viewModel.categoryIcons.collectAsState()
+  val inboxNotifications by viewModel.inboxNotifications.collectAsState()
+  val hasUnreadInbox = inboxNotifications.any { !it.read }
+  val presence by viewModel.gatewayPresence.collectAsState()
   val catalogState by viewModel.sessionCatalogState.collectAsState()
   val sessionCreating by viewModel.chatSessionCreating.collectAsState()
   val catalogAvailable by viewModel.sessionCatalogAvailable.collectAsState()
@@ -697,6 +705,7 @@ internal fun OpenClawSidebar(
                           session = session,
                           canMutate = canMutateSessions,
                           groups = knownGroupNames,
+                          categoryIcons = categoryIcons,
                           onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
                           onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
                           onAssignGroup = { group -> setSessionGroup(session, group) },
@@ -901,6 +910,7 @@ internal fun OpenClawSidebar(
                         onLoadMore = viewModel::loadMoreSessionCatalog,
                         canMutateSessions = canMutateSessions,
                         groups = knownGroupNames,
+                        categoryIcons = categoryIcons,
                         onSetPinned = setSessionPinned,
                         onSetUnread = setSessionUnread,
                         onAssignGroup = setSessionGroup,
@@ -937,6 +947,7 @@ internal fun OpenClawSidebar(
               sectionTitle?.let { title ->
                 SidebarGroupHeader(
                   title = title,
+                  icon = if (section.isCategory) placementCategoryIcon(categoryIcons[title]) else null,
                   canManage = canMutateSessions && section.isCategory,
                   palette = palette,
                   onRename = { renameGroupTarget = title },
@@ -955,6 +966,7 @@ internal fun OpenClawSidebar(
                         session = session,
                         canMutate = canMutateSessions,
                         groups = knownGroupNames,
+                        categoryIcons = categoryIcons,
                         onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
                         onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
                         onAssignGroup = { group -> setSessionGroup(session, group) },
@@ -989,6 +1001,10 @@ internal fun OpenClawSidebar(
     backdrop = barBackdrop,
     searchFocus = searchFocus,
     onFocusChanged = { searchFocused = it.isFocused },
+    onOpenInbox = onOpenInbox,
+    hasUnreadInbox = hasUnreadInbox,
+    onlineCount = presence.onlineCount,
+    onOpenPeople = onOpenPeople,
     modifier = Modifier.align(Alignment.BottomCenter),
   )
     renameSessionTarget?.let { session ->
@@ -1229,6 +1245,7 @@ private fun SidebarGlassIconButton(
   backdrop: Backdrop?,
   chromeAlpha: Float,
   modifier: Modifier = Modifier,
+  controlSize: Dp = SidebarControlHeight,
   content: @Composable () -> Unit,
 ) {
   val colors = ClawTheme.colors
@@ -1240,7 +1257,7 @@ private fun SidebarGlassIconButton(
     modifier =
       modifier
         .clawPressDrag(pressDrag)
-        .size(SidebarControlHeight)
+        .size(controlSize)
         .clip(CircleShape)
         .clickable(
           enabled = enabled,
@@ -1278,6 +1295,10 @@ private fun SidebarBottomBar(
   backdrop: Backdrop?,
   searchFocus: FocusRequester,
   onFocusChanged: (FocusState) -> Unit,
+  onOpenInbox: () -> Unit,
+  hasUnreadInbox: Boolean,
+  onlineCount: Int,
+  onOpenPeople: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Box(
@@ -1287,17 +1308,119 @@ private fun SidebarBottomBar(
         .height(SidebarBottomBarHeight)
         .clawBackdropBottomBar(backdrop),
   ) {
-    SidebarSearchField(
-      query = query,
-      onQueryChange = onQueryChange,
-      palette = palette,
-      backdrop = backdrop,
-      modifier =
-        Modifier
-          .padding(horizontal = 14.dp, vertical = 10.dp)
-          .focusRequester(searchFocus)
-          .onFocusChanged(onFocusChanged),
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(modifier = Modifier.weight(1f)) {
+        SidebarSearchField(
+          query = query,
+          onQueryChange = onQueryChange,
+          palette = palette,
+          backdrop = backdrop,
+          controlHeight = SidebarBottomControlHeight,
+          modifier =
+            Modifier
+              .focusRequester(searchFocus)
+              .onFocusChanged(onFocusChanged),
+        )
+      }
+      SidebarPresencePill(
+        onlineCount = onlineCount,
+        onClick = onOpenPeople,
+        palette = palette,
+        backdrop = backdrop,
+      )
+      SidebarGlassIconButton(
+        contentDescription = "收件箱",
+        onClick = onOpenInbox,
+        enabled = true,
+        backdrop = backdrop,
+        chromeAlpha = 1f,
+        controlSize = SidebarBottomControlHeight,
+      ) {
+        Box(modifier = Modifier.size(22.dp)) {
+          Icon(
+            imageVector = MiuixIcons.Medium.MiuixEmail,
+            contentDescription = null,
+            tint = palette.text,
+            modifier = Modifier.size(22.dp),
+          )
+          if (hasUnreadInbox) {
+            Box(
+              modifier =
+                Modifier
+                  .align(Alignment.TopEnd)
+                  .size(8.dp)
+                  .background(Color(0xFFE5484D), CircleShape),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Short people pill: the Gateway's online roster size. Same glass and press
+ * feedback as the other footer controls.
+ */
+@Composable
+private fun SidebarPresencePill(
+  onlineCount: Int,
+  onClick: () -> Unit,
+  palette: SidebarPalette,
+  backdrop: Backdrop?,
+) {
+  val dark = ClawTheme.colors.canvas.luminance() < 0.5f
+  val haptics = rememberClawHaptics()
+  val pressDrag = rememberClawPressDrag(glow = dark)
+  val interaction = remember { MutableInteractionSource() }
+  val shape = remember { RoundedCornerShape(percent = 50) }
+  Box(
+    modifier =
+      Modifier
+        .clawPressDrag(pressDrag)
+        .height(SidebarBottomControlHeight)
+        .clip(shape)
+        .clickable(
+          interactionSource = interaction,
+          indication = null,
+          role = Role.Button,
+        ) {
+          haptics.tap()
+          onClick()
+        }.then(pressDrag.modifier.then(pressDrag.gestureModifier)),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (backdrop != null) {
+      Box(
+        modifier =
+          Modifier
+            .matchParentSize()
+            .clip(shape)
+            .clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp),
+      )
+    }
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Icon(
+        imageVector = MiuixIcons.Medium.MiuixContacts,
+        contentDescription = null,
+        tint = palette.muted,
+        modifier = Modifier.size(17.dp),
+      )
+      Text(
+        text = if (onlineCount > 1) "在线 $onlineCount" else "在线",
+        style = ClawTheme.type.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+        color = palette.text,
+        maxLines = 1,
+      )
+    }
   }
 }
 
@@ -1310,6 +1433,7 @@ private fun sidebarSessionMenu(
   session: ChatSessionEntry,
   canMutate: Boolean,
   groups: List<String>,
+  categoryIcons: Map<String, String>,
   onSetPinned: (Boolean) -> Unit,
   onSetUnread: (Boolean) -> Unit,
   onAssignGroup: (String?) -> Unit,
@@ -1379,6 +1503,7 @@ private fun sidebarSessionMenu(
             SidebarDrillOptionRow(
               label = ungrouped,
               selected = currentGroup == null,
+              icon = MiuixIcons.Medium.MiuixAll,
               onClick = {
                 drill.closeAll()
                 onAssignGroup(null)
@@ -1390,6 +1515,7 @@ private fun sidebarSessionMenu(
                 SidebarDrillOptionRow(
                   label = group,
                   selected = group.equals(currentGroup, ignoreCase = true),
+                  icon = placementCategoryIcon(categoryIcons[group]),
                   onClick = {
                     drill.closeAll()
                     onAssignGroup(group)
@@ -1580,6 +1706,7 @@ private fun SidebarSessionCatalog(
   onLoadMore: (String) -> Unit,
   canMutateSessions: Boolean,
   groups: List<String>,
+  categoryIcons: Map<String, String>,
   onSetPinned: (String, String?, Boolean) -> Unit,
   onSetUnread: (String, String?, Boolean) -> Unit,
   onAssignGroup: (ChatSessionEntry, String?) -> Unit,
@@ -1711,6 +1838,7 @@ private fun SidebarSessionCatalog(
                   onClick = { onSelectSession(session) },
                   canMutateSessions = canMutateSessions,
                   groups = groups,
+                  categoryIcons = categoryIcons,
                   onSetPinned = onSetPinned,
                   onSetUnread = onSetUnread,
                   onAssignGroup = onAssignGroup,
@@ -1760,6 +1888,7 @@ private fun SidebarCatalogSessionRow(
   onClick: () -> Unit,
   canMutateSessions: Boolean,
   groups: List<String>,
+  categoryIcons: Map<String, String>,
   onSetPinned: (String, String?, Boolean) -> Unit,
   onSetUnread: (String, String?, Boolean) -> Unit,
   onAssignGroup: (ChatSessionEntry, String?) -> Unit,
@@ -1794,6 +1923,7 @@ private fun SidebarCatalogSessionRow(
         session = live,
         canMutate = true,
         groups = groups,
+        categoryIcons = categoryIcons,
         onSetPinned = { next -> onSetPinned(live.key, live.ownerAgentId, next) },
         onSetUnread = { next -> onSetUnread(live.key, live.ownerAgentId, next) },
         onAssignGroup = { group -> onAssignGroup(live, group) },

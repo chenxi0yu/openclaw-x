@@ -29,6 +29,7 @@ internal fun UnifiedChatShellScreen(
   onDocumentPreviewChange: (Boolean) -> Unit = {},
   tabletopPanes: TabletopPaneBounds? = null,
   features: List<DisplayFeature> = emptyList(),
+  sidebarAttention: Boolean = false,
 ) {
   val talkModeEnabled by viewModel.talkModeEnabled.collectAsState()
   val startTalk = rememberChatRealtimeTalkLauncher(viewModel)
@@ -45,6 +46,7 @@ internal fun UnifiedChatShellScreen(
       viewModel = viewModel,
       talkActive = talkModeEnabled,
       showSidebarButton = showSidebarButton,
+      sidebarAttention = sidebarAttention,
       onOpenSidebar = onOpenSidebar,
       onToggleTalk = {
         if (talkModeEnabled) {

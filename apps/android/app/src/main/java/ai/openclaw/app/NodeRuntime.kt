@@ -21,6 +21,12 @@ import ai.openclaw.app.chat.ChatQuestionPrompt
 import ai.openclaw.app.chat.ChatRunActivityPhase
 import ai.openclaw.app.chat.ChatSessionDeletion
 import ai.openclaw.app.chat.ChatSessionEntry
+import ai.openclaw.app.chat.ChatPlacementBranches
+import ai.openclaw.app.chat.ChatPlacementDevice
+import ai.openclaw.app.chat.ChatPlacementFolders
+import ai.openclaw.app.chat.ChatPlacementProject
+import ai.openclaw.app.chat.ChatPlacementProjects
+import ai.openclaw.app.chat.ChatPlacementSelection
 import ai.openclaw.app.chat.ChatSwarmGroup
 import ai.openclaw.app.chat.ChatThinkingLevelSelection
 import ai.openclaw.app.chat.ChatTranscriptAnchorState
@@ -48,6 +54,7 @@ import ai.openclaw.app.gateway.GatewayEndpoint
 import ai.openclaw.app.gateway.GatewayEvent
 import ai.openclaw.app.gateway.GatewayMediaKind
 import ai.openclaw.app.gateway.GatewayMethod
+import ai.openclaw.app.gateway.GatewayPresenceSummary
 import ai.openclaw.app.gateway.GatewayRegistryEntry
 import ai.openclaw.app.gateway.GatewayRegistryEntryKind
 import ai.openclaw.app.gateway.GatewayRequestDefinitiveFailure
@@ -59,6 +66,7 @@ import ai.openclaw.app.gateway.GatewayTlsProbeFailure
 import ai.openclaw.app.gateway.GatewayTlsProbeResult
 import ai.openclaw.app.gateway.GatewayTlsProbeRunner
 import ai.openclaw.app.gateway.GatewayTlsTrustDecision
+import ai.openclaw.app.gateway.parseGatewayPresence
 import ai.openclaw.app.gateway.GatewayUpdateAvailableSummary
 import ai.openclaw.app.gateway.NetworkMonitor
 import ai.openclaw.app.gateway.NodeEventSendOutcome
@@ -140,6 +148,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Base64
+import android.util.LruCache
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewFeature
@@ -183,6 +192,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -1217,6 +1227,12 @@ class NodeRuntime private constructor(
   private val systemHandler: SystemHandler =
     SystemHandler(
       appContext = appContext,
+      onPosted = { request ->
+        inboxNotificationRecorder.recordNodeNotification(
+          title = request.title,
+          body = request.body,
+        )
+      },
     )
 
   private val photosHandler: PhotosHandler =
@@ -1389,6 +1405,14 @@ class NodeRuntime private constructor(
 
   private val _gatewayUpdateAvailable = MutableStateFlow<GatewayUpdateAvailableSummary?>(null)
   val gatewayUpdateAvailable: StateFlow<GatewayUpdateAvailableSummary?> = _gatewayUpdateAvailable.asStateFlow()
+
+  private val _gatewayPresence = MutableStateFlow(GatewayPresenceSummary())
+  val gatewayPresence: StateFlow<GatewayPresenceSummary> = _gatewayPresence.asStateFlow()
+
+  // Profile id → sessions associated with that person, from sessions.list
+  // includePeople (the same facet the Control UI roster counts).
+  private val _sessionPeopleCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+  val sessionPeopleCounts: StateFlow<Map<String, Int>> = _sessionPeopleCounts.asStateFlow()
 
   private val _gatewayAccentArgb = MutableStateFlow<Long?>(null)
   val gatewayAccentArgb: StateFlow<Long?> = _gatewayAccentArgb.asStateFlow()
@@ -1618,6 +1642,7 @@ class NodeRuntime private constructor(
         _remoteAddress.value = hello.remoteAddress
         _gatewayVersion.value = hello.serverVersion
         _gatewayUpdateAvailable.value = hello.updateAvailable
+        _gatewayPresence.value = hello.presence ?: GatewayPresenceSummary()
         val operatorScopes = normalizeOperatorScopes(hello.authScopes)
         _operatorScopes.value = operatorScopes
         synchronized(gatewayDataScopeLock) { appearancePreferenceScopeOwner = null }
@@ -1660,6 +1685,8 @@ class NodeRuntime private constructor(
           refreshBrandingFromGateway()
           refreshWakeWordsFromGateway()
           refreshExecApprovalsFromGateway()
+          refreshInboxAttentionFromGateway()
+          syncViewerPresence()
           if (voiceReplySpeakerLazy.isInitialized()) {
             voiceReplySpeaker.refreshConfig()
           }
@@ -1667,6 +1694,7 @@ class NodeRuntime private constructor(
       },
       onDisconnected = { message ->
         if (wearRealtimeTalkControllerLazy.isInitialized()) wearRealtimeTalkController.abort()
+        publishedViewerSessionKeys = null
         clearOperatorGatewayState(retirePendingCronRuns = false)
         chat.applyMainSessionKey(resolveMainSessionKey())
         chat.onDisconnected(message)
@@ -1909,6 +1937,8 @@ class NodeRuntime private constructor(
     _remoteAddress.value = null
     _gatewayVersion.value = null
     _gatewayUpdateAvailable.value = null
+    _gatewayPresence.value = GatewayPresenceSummary()
+    _sessionPeopleCounts.value = emptyMap()
     replaceGatewayMethods(null, present = false)
     replaceGatewayCapabilities(null)
     _operatorScopes.value = emptyList()
@@ -2169,6 +2199,12 @@ class NodeRuntime private constructor(
           onSessionDeleted = ::publishChatSessionDeletion,
           onOfflineDefaultAgentRestored = ::syncMainSessionKey,
           onAssistantReplyFinalized = { owner, runId, text ->
+            inboxNotificationRecorder.recordFinishedReply(
+              sessionKey = owner.sessionKey,
+              agentId = owner.agentId,
+              runId = runId,
+              text = text,
+            )
             if (!_isForeground.value) {
               ConversationReplyNotifier(appContext).show(owner, runId, text)
             }
@@ -2196,6 +2232,10 @@ class NodeRuntime private constructor(
 
   private val agentRunLiveUpdateNotifier by lazy { AgentRunLiveUpdateNotifier(appContext) }
 
+  private val inboxNotificationRecorder by lazy {
+    InboxNotificationRecorder(context = appContext, prefs = prefs, json = json)
+  }
+
   internal val chatRunActivityPhase: StateFlow<ChatRunActivityPhase?>
     get() = chat.runActivityPhase
 
@@ -2206,6 +2246,20 @@ class NodeRuntime private constructor(
     chat.applyMainSessionKey(_mainSessionKey.value)
     if (mode == NodeRuntimeMode.Live) {
       scope.launch { collectAgentRunActivityPhase() }
+      scope.launch {
+        execApprovalInbox.collect { inbox -> inboxNotificationRecorder.observeApprovals(inbox.approvals) }
+      }
+      scope.launch {
+        chat.questions.collect { prompts -> inboxNotificationRecorder.observeQuestions(prompts) }
+      }
+      scope.launch {
+        gatewayUpdateAvailable.collect { update ->
+          inboxNotificationRecorder.observeGatewayUpdate(update)
+        }
+      }
+      scope.launch {
+        chat.sessionKey.collect { syncViewerPresence() }
+      }
     }
   }
 
@@ -3239,6 +3293,7 @@ class NodeRuntime private constructor(
   val chatProgressCard: StateFlow<ChatProgressCard?> = chat.progressCard
   val chatSessions: StateFlow<List<ChatSessionEntry>> = chat.sessions
   val chatLocalNewChatDraft: StateFlow<Boolean> = chat.localNewChatDraft
+  val chatNewChatPlacement: StateFlow<ChatPlacementSelection> = chat.newChatPlacement
   val chatSwarmGroups: StateFlow<List<ChatSwarmGroup>> = chat.swarmGroups
   val chatSessionBranches: StateFlow<List<SessionBranch>> = chat.sessionBranches
   val chatSessionBranchesLoading: StateFlow<Boolean> = chat.sessionBranchesLoading
@@ -5637,6 +5692,96 @@ class NodeRuntime private constructor(
       }
     }
 
+  /** Avatars for the online roster: same authenticated /api/users/<id>/avatar route. */
+  private val inboxPersonAvatarCache =
+    object : LruCache<String, GatewayProfileAvatarImage>(32) {}
+
+  private val inboxPersonAvatarMutex = Mutex()
+
+  internal suspend fun loadInboxPersonAvatar(profileId: String): GatewayProfileAvatarImage? {
+    val id = profileId.trim().takeIf(String::isNotEmpty) ?: return null
+    inboxPersonAvatarCache.get(id)?.let { return it }
+    return inboxPersonAvatarMutex.withLock {
+      inboxPersonAvatarCache.get(id)?.let { return@withLock it }
+      val page = _gatewayControlPage.value ?: return@withLock null
+      when (val fetched = fetchGatewayProfileAvatar(page, id, 0L)) {
+        is GatewayProfileAvatarFetchResult.Success ->
+          fetched.image.also { inboxPersonAvatarCache.put(id, it) }
+
+        GatewayProfileAvatarFetchResult.NotFound,
+        is GatewayProfileAvatarFetchResult.Failure,
+        -> null
+      }
+    }
+  }
+
+  private var publishedViewerSessionKeys: List<String>? = null
+
+  /**
+   * Declares the session this connection renders (`sessions.viewers.set`) so the
+   * Gateway's presence records carry `watchedSessions` for the online roster.
+   */
+  private suspend fun syncViewerPresence() {
+    if (!operatorConnected) return
+    val keys =
+      listOfNotNull(chat.sessionKey.value.trim().takeIf(String::isNotEmpty))
+        .distinct()
+        .take(32)
+    if (keys == publishedViewerSessionKeys) return
+    val gatewayScope = captureGatewayDataScope() ?: return
+    val params =
+      buildJsonObject {
+        put("sessionKeys", buildJsonArray { keys.forEach { add(JsonPrimitive(it)) } })
+      }
+    try {
+      requestGatewayData(gatewayScope, GatewayMethod.SessionsViewersSet.rawValue, params.toString())
+      publishedViewerSessionKeys = keys
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      // Older gateways without viewer presence simply keep the roster read-only.
+    }
+  }
+
+  /**
+   * Reads the sessions.list people facet (profile id → session count) that the
+   * Control UI's online roster uses. Bounded to the same first page as the UI.
+   */
+  private suspend fun refreshSessionPeopleCounts() {
+    val gatewayScope = captureGatewayDataScope() ?: return
+    val params =
+      buildJsonObject {
+        put("archived", JsonPrimitive("all"))
+        put("includeGlobal", JsonPrimitive(true))
+        put("includeUnknown", JsonPrimitive(true))
+        put("includePeople", JsonPrimitive(true))
+        put("limit", JsonPrimitive(100))
+      }
+    val response = requestGatewayData(gatewayScope, "sessions.list", params.toString())
+    val people = json.parseToJsonElement(response).asObjectOrNull()?.get("people") as? JsonArray
+    val counts =
+      people
+        .orEmpty()
+        .mapNotNull { element ->
+          val person = element.asObjectOrNull() ?: return@mapNotNull null
+          val identity = person["identity"].asObjectOrNull() ?: return@mapNotNull null
+          if (identity["type"].asStringOrNull() != "profile") return@mapNotNull null
+          val id =
+            identity["id"].asStringOrNull()?.trim()?.takeIf(String::isNotEmpty)
+              ?: return@mapNotNull null
+          val count =
+            (person["sessionCount"] as? JsonPrimitive)?.content?.trim()?.toIntOrNull()
+              ?: return@mapNotNull null
+          id to count
+        }.toMap()
+    _sessionPeopleCounts.value = counts
+  }
+
+  fun refreshChatPeople() {
+    if (mode != NodeRuntimeMode.Live) return
+    scope.launch { runCatching { refreshSessionPeopleCounts() } }
+  }
+
   internal suspend fun setGatewayProfileDisplayName(displayName: String?): GatewayProfileWriteResult {
     val profile =
       (_gatewayProfile.value as? GatewayProfileState.Ready)?.profile
@@ -6099,6 +6244,30 @@ class NodeRuntime private constructor(
     chat.beginLocalNewChat()
   }
 
+  /** Seeds the new-chat workspace and remembered category default once the active agent is known. */
+  fun seedChatNewPlacement(
+    workspace: String?,
+    category: String? = null,
+  ) {
+    chat.seedNewChatPlacement(workspace, category)
+  }
+
+  fun updateChatNewPlacement(selection: ChatPlacementSelection) {
+    chat.updateNewChatPlacement(selection)
+  }
+
+  suspend fun loadChatSessionGroups(): List<String> = chat.loadSessionGroups()
+
+  suspend fun loadChatPlacementDevices(): List<ChatPlacementDevice> = chat.loadPlacementDevices()
+
+  suspend fun loadChatPlacementProjects(): ChatPlacementProjects = chat.loadPlacementProjects()
+
+  suspend fun loadChatPlacementFolders(path: String?): ChatPlacementFolders = chat.loadPlacementFolders(path)
+
+  suspend fun loadChatPlacementBranches(repoRoot: String): ChatPlacementBranches = chat.loadPlacementBranches(repoRoot)
+
+  suspend fun cloneChatPlacementProject(gitUrl: String): ChatPlacementProject = chat.clonePlacementProject(gitUrl)
+
   fun toggleMessageSpeech(
     messageId: String,
     text: String,
@@ -6187,6 +6356,15 @@ class NodeRuntime private constructor(
     event: String,
     payloadJson: String?,
   ) {
+    if (event == "presence" && !payloadJson.isNullOrBlank()) {
+      runCatching { json.parseToJsonElement(payloadJson) }
+        .getOrNull()
+        ?.let { payload ->
+          parseGatewayPresence(payload)?.let { presence ->
+            _gatewayPresence.value = presence
+          }
+        }
+    }
     if (event == "update.available") {
       _gatewayUpdateAvailable.value = parseGatewayUpdateAvailable(payloadJson)
     }
@@ -6238,6 +6416,7 @@ class NodeRuntime private constructor(
     if (wearRealtimeTalkControllerLazy.isInitialized()) {
       wearRealtimeTalkController.handleGatewayEvent(event, payloadJson)
     }
+    inboxNotificationRecorder.handleGatewayEvent(event, payloadJson)
     chat.handleGatewayEvent(event, payloadJson)
     if (event == "chat" && !payloadJson.isNullOrBlank()) {
       runCatching { json.parseToJsonElement(payloadJson) }
@@ -8624,6 +8803,104 @@ class NodeRuntime private constructor(
     }
   }
 
+  /**
+   * Rebuilds attention notifications that fired while this app was away from
+   * Gateway state: failed background tasks and failed scheduled runs from the
+   * last day. Pending approvals and questions arrive through their own state
+   * collectors; already-seen ids are dropped by the local ledger.
+   */
+  private suspend fun refreshInboxAttentionFromGateway() {
+    val gatewayScope = captureGatewayDataScope() ?: return
+    val sinceMs = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+    runCatching {
+      val params =
+        buildJsonObject {
+          put(
+            "status",
+            buildJsonArray {
+              add(JsonPrimitive("failed"))
+              add(JsonPrimitive("timed_out"))
+            },
+          )
+          put("limit", JsonPrimitive(20))
+        }
+      val response = requestGatewayData(gatewayScope, "tasks.list", params.toString())
+      val tasks = json.parseToJsonElement(response).asObjectOrNull()?.get("tasks") as? JsonArray
+      tasks.orEmpty().forEach { element ->
+        val task = element.asObjectOrNull() ?: return@forEach
+        val status = task["status"].asStringOrNull()?.trim()?.lowercase()
+        if (status != "failed" && status != "timed_out") return@forEach
+        val taskId = task["id"].asStringOrNull()?.trim().orEmpty()
+        if (taskId.isEmpty()) return@forEach
+        val failedAtMs =
+          parseInboxTimestampMs(task["endedAt"].asStringOrNull())
+            ?: parseInboxTimestampMs(task["updatedAt"].asStringOrNull())
+            ?: return@forEach
+        if (failedAtMs < sinceMs) return@forEach
+        inboxNotificationRecorder.recordTaskFailure(
+          taskId = taskId,
+          title = task["title"].asStringOrNull(),
+          detail =
+            task["error"].asStringOrNull()
+              ?: task["terminalSummary"].asStringOrNull()
+              ?: task["progressSummary"].asStringOrNull(),
+          timestampMs = failedAtMs,
+        )
+      }
+    }
+    runCatching {
+      // Control UI attention semantics: a failure only counts while the job is
+      // still enabled, plus auto-disabled jobs (the escalated failure state).
+      // Overdue ignores age entirely but respects the scheduler switch.
+      val schedulerEnabled =
+        runCatching {
+          json
+            .parseToJsonElement(requestGatewayData(gatewayScope, "cron.status", "{}"))
+            .asObjectOrNull()
+            ?.get("enabled")
+            ?.let { (it as? JsonPrimitive)?.content?.trim()?.toBooleanStrictOrNull() }
+        }.getOrNull() ?: true
+      val now = System.currentTimeMillis()
+      requestCronJobsSnapshot(gatewayScope)
+        .orEmpty()
+        .forEach { job ->
+          val failed =
+            job.autoDisabled ||
+              (job.enabled && job.lastRunStatus?.trim()?.lowercase() == "error")
+          val failedAtMs = job.lastRunAtMs ?: job.updatedAtMs
+          if (failed && failedAtMs != null) {
+            inboxNotificationRecorder.recordCronAttention(
+              jobId = job.id,
+              name = job.name,
+              timestampMs = failedAtMs,
+              overdue = false,
+            )
+          }
+          val dueAtMs = job.nextRunAtMs
+          if (
+            schedulerEnabled &&
+            job.enabled &&
+            job.runningAtMs == null &&
+            dueAtMs != null &&
+            now - dueAtMs > 5 * 60_000L
+          ) {
+            inboxNotificationRecorder.recordCronAttention(
+              jobId = job.id,
+              name = job.name,
+              timestampMs = dueAtMs,
+              overdue = true,
+            )
+          }
+        }
+    }
+  }
+
+  /** Re-derives catch-up items when the Inbox opens, not only at connect. */
+  fun refreshChatInbox() {
+    if (mode != NodeRuntimeMode.Live) return
+    scope.launch { refreshInboxAttentionFromGateway() }
+  }
+
   private suspend fun refreshExecApprovalsFromGateway() {
     val gatewayScope = captureGatewayDataScope() ?: return
     val refreshGeneration =
@@ -9431,6 +9708,10 @@ class NodeRuntime private constructor(
           promptPreview = cronPayloadPreview(payload),
           nextRunAtMs = state.long("nextRunAtMs"),
           lastRunStatus = cronJobLastRunStatus(state),
+          lastRunAtMs = state.long("lastRunAtMs"),
+          updatedAtMs = obj.long("updatedAtMs"),
+          runningAtMs = state.long("runningAtMs"),
+          autoDisabled = state.boolean("autoDisabled"),
         )
       }.orEmpty()
 
@@ -10152,6 +10433,10 @@ data class GatewayCronJobSummary(
   val promptPreview: NativeText,
   val nextRunAtMs: Long?,
   val lastRunStatus: String?,
+  val lastRunAtMs: Long? = null,
+  val updatedAtMs: Long? = null,
+  val runningAtMs: Long? = null,
+  val autoDisabled: Boolean = false,
 )
 
 data class GatewayUsageSummary(

@@ -3,6 +3,7 @@ package ai.openclaw.app.ui
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.chat.isSessionRunActive
+import ai.openclaw.app.ui.chat.placementCategoryIcon
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.ui.design.ClawEmptyState
 import ai.openclaw.app.ui.design.ClawLoadingState
@@ -136,6 +137,7 @@ internal fun SessionsScreen(
     )
   val nextAttentionExpiry = nextSessionStatusExpiry(visibleSessions, sessionStatusNowMs)
   val storedGroups by viewModel.sessionCustomGroups.collectAsState()
+  val categoryIcons by viewModel.categoryIcons.collectAsState()
   val sections =
     buildSessionTreeSections(
       entries = visibleSessions,
@@ -334,6 +336,7 @@ internal fun SessionsScreen(
               if (section.isCategory) {
                 SessionGroupHeader(
                   title = title,
+                  icon = placementCategoryIcon(categoryIcons[title]),
                   onRename = { renameGroupName = title },
                   onNewGroup = { newGroupDialogVisible = true },
                   onDelete = { deleteGroupName = title },
@@ -867,22 +870,34 @@ private fun sessionColorLabel(name: String?): String =
 @Composable
 private fun SessionGroupHeader(
   title: String,
+  icon: ImageVector,
   onRename: () -> Unit,
   onNewGroup: () -> Unit,
   onDelete: () -> Unit,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
   Box(modifier = Modifier.padding(top = 6.dp)) {
-    Text(
-      text = title,
-      style = ClawTheme.type.label,
-      color = ClawTheme.colors.textMuted,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       modifier =
         Modifier.combinedClickable(
           onClick = {},
           onLongClick = { menuExpanded = true },
         ),
-    )
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = ClawTheme.colors.textMuted,
+        modifier = Modifier.size(14.dp),
+      )
+      Text(
+        text = title,
+        style = ClawTheme.type.label,
+        color = ClawTheme.colors.textMuted,
+      )
+    }
     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
       SessionMenuItem(nativeString("Rename group…")) {
         menuExpanded = false

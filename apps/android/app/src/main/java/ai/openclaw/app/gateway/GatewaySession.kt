@@ -230,6 +230,7 @@ data class GatewayHelloSummary(
   val authScopes: List<String> = emptyList(),
   val methods: Set<String>? = null,
   val capabilities: Set<String>? = null,
+  val presence: GatewayPresenceSummary? = null,
 )
 
 internal data class GatewaySessionRouting(
@@ -1797,6 +1798,7 @@ class GatewaySession(
             authScopes = authScopes,
             methods = methods,
             capabilities = capabilities,
+            presence = parseGatewayPresence(snapshot?.get("presence")),
           ),
       )
     }

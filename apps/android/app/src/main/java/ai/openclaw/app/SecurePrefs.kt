@@ -142,6 +142,10 @@ class SecurePrefs(
     private const val chatModelFavoritesKey = "chat.modelFavorites"
     private const val chatModelRecentsKey = "chat.modelRecents"
     private const val sessionCustomGroupsKey = "sessions.customGroups"
+    private const val sessionNewChatCategoryKey = "sessions.newChatCategory"
+    private const val sessionCategoryIconsKey = "sessions.categoryIcons"
+    private const val inboxNotificationsKey = "inbox.notifications"
+    private const val inboxDismissedIdsKey = "inbox.dismissedIds"
     private const val sessionPinnedKeysPrefix = "sessions.pinned."
     private const val gatewayProfileCachePrefix = "gateway.profile."
     private const val agentCatalogCachePrefix = "agentCatalog."
@@ -465,6 +469,103 @@ class SecurePrefs(
   // persist server-side via the session category field (mirrors web localStorage).
   private val _sessionCustomGroups = MutableStateFlow(loadChatModelRefs(sessionCustomGroupsKey))
   val sessionCustomGroups: StateFlow<List<String>> = _sessionCustomGroups
+
+  // Last category picked on the New chat page; the next new chat starts with it.
+  private val _newChatCategory = MutableStateFlow(plainPrefs.getString(sessionNewChatCategoryKey, "").orEmpty())
+  val newChatCategory: StateFlow<String> = _newChatCategory
+
+  fun setNewChatCategory(value: String) {
+    val trimmed = value.trim()
+    if (trimmed == _newChatCategory.value) return
+    plainPrefs.edit { putString(sessionNewChatCategoryKey, trimmed) }
+    _newChatCategory.value = trimmed
+  }
+
+  // Category glyphs are presentation-only, so they stay device-local keyed by
+  // the Gateway group name; nothing about them is sent over the protocol.
+  private val _categoryIcons = MutableStateFlow(loadCategoryIcons())
+  val categoryIcons: StateFlow<Map<String, String>> = _categoryIcons
+
+  fun setCategoryIcon(
+    category: String,
+    iconKey: String?,
+  ) {
+    val name = category.trim()
+    if (name.isEmpty()) return
+    val current = _categoryIcons.value
+    val key = iconKey?.trim().orEmpty()
+    val next = if (key.isEmpty()) current - name else current + (name to key)
+    if (next == current) return
+    persistCategoryIcons(next)
+    _categoryIcons.value = next
+  }
+
+  /** Renames carry the chosen glyph along; the group name is the only key. */
+  fun renameCategoryIcon(
+    from: String,
+    to: String,
+  ) {
+    val fromName = from.trim()
+    val toName = to.trim()
+    if (fromName.isEmpty() || toName.isEmpty() || fromName == toName) return
+    val current = _categoryIcons.value
+    val iconKey = current[fromName] ?: return
+    val next = (current - fromName) + (toName to iconKey)
+    persistCategoryIcons(next)
+    _categoryIcons.value = next
+  }
+
+  fun removeCategoryIcon(category: String) {
+    val name = category.trim()
+    if (name.isEmpty()) return
+    val current = _categoryIcons.value
+    if (name !in current) return
+    val next = current - name
+    persistCategoryIcons(next)
+    _categoryIcons.value = next
+  }
+
+  // Gateway attention events kept as the Inbox ledger; see InboxNotificationRecorder.
+  private val _inboxNotifications = MutableStateFlow(loadInboxNotifications())
+  val inboxNotifications: StateFlow<List<InboxNotification>> = _inboxNotifications
+
+  // Deleted ids stay tombstoned so catch-up cannot resurrect a swiped notification.
+  private val _inboxDismissedIds = MutableStateFlow(loadInboxDismissedIds())
+
+  /** Returns true when the id was new; already-seen ids are dropped silently. */
+  fun recordInboxNotification(notification: InboxNotification): Boolean {
+    if (notification.id in _inboxDismissedIds.value) return false
+    val current = _inboxNotifications.value
+    val next = mergeInboxNotifications(current, notification)
+    if (next == current) return false
+    persistInboxNotifications(next)
+    _inboxNotifications.value = next
+    return true
+  }
+
+  fun markInboxNotificationsRead() {
+    val current = _inboxNotifications.value
+    val next = markInboxNotificationsRead(current)
+    if (next == current) return
+    persistInboxNotifications(next)
+    _inboxNotifications.value = next
+  }
+
+  fun dismissInboxNotification(id: String) {
+    val key = id.trim()
+    if (key.isEmpty()) return
+    val current = _inboxNotifications.value
+    val next = current.filterNot { it.id == key }
+    if (next.size != current.size) {
+      persistInboxNotifications(next)
+      _inboxNotifications.value = next
+    }
+    val dismissed = _inboxDismissedIds.value
+    if (key in dismissed) return
+    val bounded = (dismissed + key).takeLast(200)
+    persistInboxDismissedIds(bounded)
+    _inboxDismissedIds.value = bounded
+  }
 
   private val _sidebarPageOrder = MutableStateFlow(loadSidebarPageOrder())
   val sidebarPageOrder: StateFlow<List<String>> = _sidebarPageOrder
@@ -1437,6 +1538,60 @@ class SecurePrefs(
   ) {
     val encoded = JsonArray(refs.map(::JsonPrimitive)).toString()
     plainPrefs.edit { putString(key, encoded) }
+  }
+
+  private fun loadCategoryIcons(): Map<String, String> {
+    val raw = plainPrefs.getString(sessionCategoryIconsKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, String>>(raw) }
+      .getOrDefault(emptyMap())
+      .mapNotNull { (name, iconKey) ->
+        val trimmedName = name.trim()
+        val trimmedKey = iconKey.trim()
+        if (trimmedName.isEmpty() || trimmedKey.isEmpty()) null else trimmedName to trimmedKey
+      }.toMap()
+  }
+
+  private fun persistCategoryIcons(icons: Map<String, String>) {
+    if (icons.isEmpty()) {
+      plainPrefs.edit { remove(sessionCategoryIconsKey) }
+      return
+    }
+    plainPrefs.edit { putString(sessionCategoryIconsKey, json.encodeToString(icons)) }
+  }
+
+  private fun loadInboxNotifications(): List<InboxNotification> {
+    val raw = plainPrefs.getString(inboxNotificationsKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyList()
+    return runCatching { json.decodeFromString<List<InboxNotification>>(raw) }
+      .getOrDefault(emptyList())
+      .filter { it.id.isNotBlank() }
+      .take(maxInboxNotifications)
+  }
+
+  private fun persistInboxNotifications(notifications: List<InboxNotification>) {
+    if (notifications.isEmpty()) {
+      plainPrefs.edit { remove(inboxNotificationsKey) }
+      return
+    }
+    plainPrefs.edit { putString(inboxNotificationsKey, json.encodeToString(notifications)) }
+  }
+
+  private fun loadInboxDismissedIds(): List<String> {
+    val raw = plainPrefs.getString(inboxDismissedIdsKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyList()
+    return runCatching { json.decodeFromString<List<String>>(raw) }
+      .getOrDefault(emptyList())
+      .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+      .takeLast(200)
+  }
+
+  private fun persistInboxDismissedIds(ids: List<String>) {
+    if (ids.isEmpty()) {
+      plainPrefs.edit { remove(inboxDismissedIdsKey) }
+      return
+    }
+    plainPrefs.edit { putString(inboxDismissedIdsKey, json.encodeToString(ids)) }
   }
 
   private fun loadNotificationForwardingPackages(): Set<String> {

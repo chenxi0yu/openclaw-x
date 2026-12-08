@@ -351,6 +351,8 @@ class SidebarCatalogGroupingTest {
             onSelectSession = {},
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
+            onOpenInbox = {},
+            onOpenPeople = {},
             onSelectDestination = {},
           )
         }
@@ -437,6 +439,8 @@ class SidebarCatalogGroupingTest {
             onSelectSession = { selectedSessionKey = it.key },
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
+            onOpenInbox = {},
+            onOpenPeople = {},
             onSelectDestination = {},
           )
         }
@@ -525,6 +529,8 @@ class SidebarCatalogGroupingTest {
             onSelectSession = {},
             onSelectCatalogSession = {},
             onCreateCatalogSession = {},
+            onOpenInbox = {},
+            onOpenPeople = {},
             onSelectDestination = {},
           )
         }
