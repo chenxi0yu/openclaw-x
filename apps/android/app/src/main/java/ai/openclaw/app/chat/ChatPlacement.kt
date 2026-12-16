@@ -276,9 +276,9 @@ internal fun placementCreateParams(selection: ChatPlacementSelection): Map<Strin
 }
 
 /**
- * Category picker options: the Gateway catalog leads (it owns the sidebar section
- * order) and locally remembered names fill gaps when their registration failed.
- * Names are unique case-insensitively, matching the Gateway's group table.
+ * Category picker options: the categories this agent's sessions already use lead,
+ * and this agent's remembered empty groups fill the rest. Names are unique
+ * case-insensitively, matching the Gateway's group table.
  */
 internal fun mergePlacementCategories(
   gatewayGroups: List<String>,

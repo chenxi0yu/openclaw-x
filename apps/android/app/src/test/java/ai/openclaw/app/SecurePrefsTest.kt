@@ -142,9 +142,15 @@ class SecurePrefsTest {
 
     prefs.setSidebarVisiblePages(listOf("threads", "home", "threads", "unknown"))
 
-    val expected = listOf("threads", "home")
+    // Settings and Home are navigation anchors: they come back even when a
+    // persisted set (old build or corruption) dropped them.
+    val expected = listOf("settings", "home", "threads")
     assertEquals(expected, prefs.sidebarVisiblePages.value)
     assertEquals(expected, testPrefs(context).sidebarVisiblePages.value)
+    assertEquals(
+      listOf("settings", "home", "threads"),
+      sanitizeSidebarVisiblePages(listOf("threads")),
+    )
     assertEquals(defaultSidebarVisiblePages, sanitizeSidebarVisiblePages(listOf("unknown")))
   }
 

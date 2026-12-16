@@ -228,6 +228,16 @@ internal fun buildChatTimeline(
       pendingToolCalls.filter { it.startedAtMs >= cutoff }
     }.distinctBy { it.toolCallId.trim() }
   val runningIds = livePendingToolCalls.filterNot { it.done }.mapTo(HashSet()) { it.toolCallId }
+  // The transcript only gains a tool's result block when the session settles.
+  // Live tool results ride on the pending call so the transcript row (which
+  // already owns the call identity) can show the output mid-run.
+  val liveToolOutputs =
+    livePendingToolCalls
+      .mapNotNull { call ->
+        val output = call.output?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        call.toolCallId to output
+      }.toMap()
+  val liveDoneToolIds = livePendingToolCalls.filter { it.done }.mapTo(HashSet()) { it.toolCallId }
   val liveToolCalls = livePendingToolCalls.filterNot { it.toolCallId in settledToolCallIds }
   val visibleSubagents = visibleSubagentActivities(subagentActivities.values)
   // Gateways that only emit the projected text (or runs without a tool) keep
@@ -321,6 +331,10 @@ internal fun buildChatTimeline(
         .flatMap { it.tools }
         .filter { it.result == null && !it.isError }
         .mapNotNull { it.toolCallId }
+        // A live result (or a finished live call) already proves the tool
+        // ended; the missing transcript block is a settle-time gap, not work
+        // still in flight.
+        .filterNot { it in liveToolOutputs || it in liveDoneToolIds }
         .toSet()
     } else {
       emptySet()
@@ -380,8 +394,23 @@ internal fun buildChatTimeline(
         addAll(visibleTranscriptItems)
       }.map { item ->
         if (item !is ChatTimelineItem.CompletedTools) return@map item
-        if (effectiveRunningIds.isEmpty() || item.tools.none { it.toolCallId in effectiveRunningIds }) return@map item
-        item.copy(runningIds = effectiveRunningIds)
+        var next = item
+        if (liveToolOutputs.isNotEmpty()) {
+          var outputsChanged = false
+          val tools =
+            item.tools.map { tool ->
+              val liveOutput = tool.toolCallId?.let(liveToolOutputs::get)
+              if (liveOutput == null || tool.result != null) {
+                tool
+              } else {
+                outputsChanged = true
+                tool.copy(result = liveOutput)
+              }
+            }
+          if (outputsChanged) next = next.copy(tools = tools)
+        }
+        if (effectiveRunningIds.isEmpty() || next.tools.none { it.toolCallId in effectiveRunningIds }) return@map next
+        next.copy(runningIds = effectiveRunningIds)
       }
   val items =
     markTurnFinalReplies(

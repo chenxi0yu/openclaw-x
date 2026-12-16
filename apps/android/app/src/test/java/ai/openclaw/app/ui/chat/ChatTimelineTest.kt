@@ -231,6 +231,50 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun liveToolResultShowsOnTheTranscriptRowBeforeTheRunSettles() {
+    val user = textMessage(id = "user-1", role = "user", text = "go")
+    val persistedTool =
+      ChatMessage(
+        id = "call-1",
+        role = "assistant",
+        content =
+          listOf(
+            ChatMessageContent(
+              type = "toolCall",
+              toolActivity = ChatToolActivity("tool-1", "exec", "command: echo hi", null, false),
+            ),
+          ),
+        timestampMs = 2,
+      )
+    val live =
+      ChatPendingToolCall(
+        toolCallId = "tool-1",
+        name = "exec",
+        startedAtMs = 2000L,
+        done = true,
+        output = "hi",
+      )
+
+    val timeline =
+      buildChatTimeline(
+        messages = listOf(user, persistedTool),
+        pendingRunCount = 1,
+        pendingToolCalls = listOf(live),
+        streamingAssistantText = null,
+      )
+
+    fun flatten(items: List<ChatTimelineItem>): List<ChatTimelineItem> =
+      items.flatMap { item ->
+        if (item is ChatTimelineItem.CollapsedSteps) listOf(item) + flatten(item.steps) else listOf(item)
+      }
+
+    val completed = flatten(timeline.items).filterIsInstance<ChatTimelineItem.CompletedTools>()
+    val row = completed.flatMap { it.tools }.single { it.toolCallId == "tool-1" }
+    assertEquals("hi", row.result)
+    assertTrue("A live result proves the tool finished", completed.none { "tool-1" in it.runningIds })
+  }
+
+  @Test
   fun settledToolWithCheckpointStaysInterleavedInLiveBlockNotStackedAboveThinking() {
     val user = textMessage(id = "user-1", role = "user", text = "go")
     val persistedThinking =

@@ -114,12 +114,15 @@ internal fun pendingToolDetail(call: ChatPendingToolCall): ToolActivityDetail {
   // Newer Gateways split the label ("Exec") from the description (meta);
   // older ones put the description in title. Fall back to verb + command/path.
   val headline = toolActivityHeadline(call.title, call.label, call.name)
+  val output = call.output?.trim()?.takeIf(String::isNotEmpty)
   return ToolActivityDetail(
     key = call.toolCallId,
     title = headline ?: toolTitle(if (call.done) toolVerbDone(kind) else toolVerbInProgress(kind), target),
     kind = kind,
     target = target,
     detailText = call.args?.toString()?.take(TOOL_DETAIL_MAX_CHARS) ?: call.label,
+    output = output?.take(TOOL_DETAIL_MAX_CHARS),
+    rawOutput = output,
     isError = call.isError == true,
     running = !call.done,
   )

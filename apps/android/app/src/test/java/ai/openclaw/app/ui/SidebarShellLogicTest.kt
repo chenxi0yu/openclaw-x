@@ -25,7 +25,7 @@ class SidebarShellLogicTest {
 
         assertEquals(colors.canvas, palette.background)
         assertEquals(colors.surfaceRaised, palette.elevated)
-        assertEquals(colors.accentSoft, palette.selection)
+        assertEquals(colors.surfacePressed, palette.selection)
         assertEquals(colors.text, palette.text)
         assertEquals(colors.textMuted, palette.muted)
         assertEquals(colors.border, palette.hairline)
@@ -86,6 +86,65 @@ class SidebarShellLogicTest {
         destination = SidebarDestination.Home,
         visible = false,
       ),
+    )
+  }
+
+  @Test
+  fun homeAndSettingsCannotBeHidden() {
+    assertEquals(
+      listOf("settings", "home"),
+      updateSidebarDestinationVisibility(
+        visibleIds = listOf("settings", "home"),
+        destination = SidebarDestination.Home,
+        visible = false,
+      ),
+    )
+    assertEquals(
+      listOf("settings", "home"),
+      updateSidebarDestinationVisibility(
+        visibleIds = listOf("settings", "home"),
+        destination = SidebarDestination.Settings,
+        visible = false,
+      ),
+    )
+    // The other pages stay user-controlled next to the anchors.
+    assertEquals(
+      listOf("settings", "home"),
+      updateSidebarDestinationVisibility(
+        visibleIds = listOf("settings", "home", "threads"),
+        destination = SidebarDestination.Threads,
+        visible = false,
+      ),
+    )
+  }
+
+  @Test
+  fun homeSessionSelectionFollowsTheMainSessionConversation() {
+    assertTrue(isSidebarHomeSessionActive("agent:main:main", "agent:main:main"))
+    assertTrue(isSidebarHomeSessionActive(" agent:main:main ", "agent:main:main"))
+    // Legacy "main" alias resolves to the node-owned main session key.
+    assertTrue(isSidebarHomeSessionActive("main", "agent:main:main"))
+    assertFalse(isSidebarHomeSessionActive("agent:main:task", "agent:main:main"))
+    assertFalse(isSidebarHomeSessionActive("agent:ops:main", "agent:main:main"))
+    assertFalse(isSidebarHomeSessionActive("agent:main:main", ""))
+  }
+
+  @Test
+  fun homeSessionRowNeverAppearsInTheRecentList() {
+    val presentation =
+      sidebarSessionPresentation(
+        sessions =
+          listOf(
+            session("agent:main:main", activity = 50, pinned = true),
+            session("agent:main:task", activity = 40),
+          ),
+        knownGroups = emptyList(),
+        homeSessionKey = "agent:main:main",
+      )
+
+    assertEquals(
+      listOf("agent:main:task"),
+      presentation.recentSections.flatMap { it.entries }.map(ChatSessionEntry::key),
     )
   }
 

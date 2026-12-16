@@ -2,6 +2,7 @@ package ai.openclaw.app
 
 import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.i18n.nativeString
+import ai.openclaw.app.ui.chat.chatMarkdownDisplayText
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -360,7 +361,7 @@ internal class ConversationReplyNotifier(
     assistantText: String,
   ): Boolean {
     val target = ConversationNotificationTarget.from(owner, runId) ?: return false
-    val text = assistantText.trim().takeIf(String::isNotEmpty) ?: return false
+    val text = assistantReplyNotificationText(assistantText).takeIf(String::isNotEmpty) ?: return false
     if (!canPostNotifications()) return false
     ensureChannel()
     ensureConversationShortcut(target)
@@ -387,6 +388,19 @@ internal class ConversationReplyNotifier(
     notificationManager().cancel(target.notificationTag, conversationNotificationId)
   }
 
+  /** Clears the conversation's notification once the user is looking at that chat. */
+  fun cancelConversation(owner: ChatComposerOwner) {
+    if (!owner.routingVerified) return
+    val gatewayStableId = owner.gatewayStableId.validTargetPart() ?: return
+    val agentId = owner.agentId.validTargetPart() ?: return
+    val sessionKey = owner.sessionKey.validTargetPart() ?: return
+    notificationManager().cancel(
+      conversationNotificationTagPrefix + stableDigest(gatewayStableId, agentId, sessionKey),
+      conversationNotificationId,
+    )
+  }
+
+  /** [assistantText] must already be display text from [assistantReplyNotificationText]. */
   internal fun buildAssistantReplyNotification(
     target: ConversationNotificationTarget,
     assistantText: String,
@@ -524,6 +538,16 @@ internal class ConversationReplyNotifier(
 
   private fun notificationManager(): NotificationManager = context.getSystemService(NotificationManager::class.java)
 }
+
+/**
+ * Reply notification text with markdown syntax removed. Reuses the transcript's
+ * plain-text projection so headings, emphasis markers, link destinations, task
+ * boxes and code fences never reach the notification shade.
+ */
+internal fun assistantReplyNotificationText(source: String): String =
+  chatMarkdownDisplayText(source)
+    .replace(Regex("\\n{3,}"), "\n\n")
+    .trim()
 
 class ConversationReplyReceiver : BroadcastReceiver() {
   override fun onReceive(

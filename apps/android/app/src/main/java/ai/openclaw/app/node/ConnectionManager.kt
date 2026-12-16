@@ -43,6 +43,7 @@ class ConnectionManager internal constructor(
 
     internal const val AGENT_KIND_CLIENT_CAPABILITY = "agent-kind"
     internal const val INLINE_WIDGETS_CLIENT_CAPABILITY = "inline-widgets"
+    internal const val TOOL_EVENTS_CLIENT_CAPABILITY = "tool-events"
     internal const val USAGE_REFRESHING_CLIENT_CAPABILITY = "usage-refreshing"
 
     internal fun operatorScopesForStoredDeviceToken(storedScopes: List<String>): List<String> {
@@ -164,6 +165,10 @@ class ConnectionManager internal constructor(
         buildList {
           add(AGENT_KIND_CLIENT_CAPABILITY)
           if (inlineWidgetsAvailable()) add(INLINE_WIDGETS_CLIENT_CAPABILITY)
+          // Without tool-events the Gateway never registers this operator
+          // connection as a run tool recipient, so live tool results (the
+          // stream:"tool" phase:"result" payload) never reach the app.
+          add(TOOL_EVENTS_CLIENT_CAPABILITY)
           add(USAGE_REFRESHING_CLIENT_CAPABILITY)
         },
       commands = emptyList(),

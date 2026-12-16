@@ -243,6 +243,12 @@ data class ChatPendingToolCall(
    * row for the second or two before the transcript catches up.
    */
   val done: Boolean = false,
+  /**
+   * Bounded result text from the live tool `result` event. The transcript only
+   * gains the result block once the session settles, so the live row carries it
+   * to make a finished tool inspectable while the answer is still streaming.
+   */
+  val output: String? = null,
 )
 
 /**

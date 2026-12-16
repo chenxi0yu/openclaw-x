@@ -679,6 +679,19 @@ internal fun chatTurnTopJump(
   )
 }
 
+/**
+ * True when a `reverseLayout` transcript moved toward older content: rows slide
+ * down the screen (dragging the page down / scrolling back through history),
+ * which is the direction in which the "jump to this message's top" pill is
+ * offered. Swiping the page up toward newer content retires it instead.
+ */
+internal fun chatReaderMovedTowardOlder(
+  previousIndex: Int,
+  previousOffset: Int,
+  index: Int,
+  offset: Int,
+): Boolean = index > previousIndex || (index == previousIndex && offset > previousOffset)
+
 /** Gentle launch, long settle. Never a spring snap at either end. */
 internal val ChatTurnTopJumpEasing: Easing = CubicBezierEasing(0.34f, 0f, 0.14f, 1f)
 private const val ChatTurnTopJumpMinMs = 320

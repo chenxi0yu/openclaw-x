@@ -191,7 +191,7 @@ private fun RemoteAgentAvatar(
   var result by remember(url) { mutableStateOf(safeRemoteImageStore.peek(url)) }
   LaunchedEffect(url) {
     if (result != null) return@LaunchedEffect
-    result = safeRemoteImageStore.get(url)
+    result = safeRemoteImageStore.getWithDisk(url)
   }
   when (val image = result) {
     is RemoteImageResult.Raster -> {

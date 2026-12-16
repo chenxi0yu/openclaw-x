@@ -6,16 +6,21 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Gateway-originated attention events rendered in the Inbox sheet and mirrored
- * to Android notifications. Categories follow the Gateway's Web Push contract
- * (approval-requested, agent-finished, agent-question, scheduled-task-failed,
- * background-task-failed) without Control UI's tab grouping.
+ * Gateway and node attention events rendered in the Inbox sheet and mirrored to
+ * Android notifications. The Gateway tab covers Gateway-side attention
+ * (approvals, agent questions, scheduled-task failures, gateway updates); the
+ * Node tab only holds messages the agent sends to this device. Reply-completed
+ * notifications are intentionally not produced: finished replies stay in chat.
  */
 @Serializable
 enum class InboxNotificationKind {
   Approval,
+
+  /** Legacy stored rows only; reply-complete notifications are no longer produced. */
   Finished,
   Question,
+
+  /** Legacy stored rows only; current Gateways no longer expose the task ledger. */
   TaskFailed,
   CronFailed,
   CronOverdue,
@@ -29,6 +34,10 @@ enum class InboxNotificationSource {
   Gateway,
   Node,
 }
+
+/** Categories the Inbox still delivers; Finished/TaskFailed exist only for stored rows. */
+internal fun InboxNotificationKind.isInboxDeliverableKind(): Boolean =
+  this != InboxNotificationKind.Finished && this != InboxNotificationKind.TaskFailed
 
 @Serializable
 data class InboxNotification(

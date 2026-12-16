@@ -1,11 +1,14 @@
 package ai.openclaw.app
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import ai.openclaw.app.chat.ChatComposerOwner
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -216,6 +219,20 @@ class ConversationNotificationsTest {
   }
 
   @Test
+  fun assistantReplyNotificationStripsMarkdownFormatting() {
+    val plain =
+      assistantReplyNotificationText(
+        "## 标题\n\n**完成**了，看 `README.md` 与 [链接](https://example.com)\n\n- 第一项",
+      )
+    val notification =
+      ConversationReplyNotifier(context).buildAssistantReplyNotification(target, plain)
+    val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+    val message = checkNotNull(style).messages.last().text.toString()
+
+    assertEquals("标题\n完成了，看 README.md 与 链接\n第一项", message)
+  }
+
+  @Test
   fun sendFailureNotificationKeepsRemoteInputForRetry() {
     val notification =
       ConversationReplyNotifier(context).buildSendFailureNotification(target)
@@ -226,5 +243,33 @@ class ConversationNotificationsTest {
     assertEquals(1, notification.actions.size)
     assertEquals("Reply", action.title.toString())
     assertEquals(1, action.remoteInputs.size)
+  }
+
+  @Test
+  fun cancelConversationClearsOnlyMatchingConversationNotification() {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val notifier = ConversationReplyNotifier(context)
+    val other = target.copy(sessionKey = "agent:main:other", runId = "run-43")
+    manager.notify(
+      target.notificationTag,
+      1,
+      notifier.buildAssistantReplyNotification(target, "Done."),
+    )
+    manager.notify(
+      other.notificationTag,
+      1,
+      notifier.buildAssistantReplyNotification(other, "Other done."),
+    )
+
+    notifier.cancelConversation(
+      ChatComposerOwner(
+        gatewayStableId = target.gatewayStableId,
+        agentId = target.agentId,
+        sessionKey = target.sessionKey,
+      ),
+    )
+
+    assertNull(shadowOf(manager).getNotification(target.notificationTag, 1))
+    assertNotNull(shadowOf(manager).getNotification(other.notificationTag, 1))
   }
 }

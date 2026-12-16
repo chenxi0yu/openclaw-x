@@ -235,6 +235,23 @@ class ShareLaunchTest {
   }
 
   @Test
+  fun acceptsZipDocumentShare() {
+    val archive = Uri.parse("content://docs/shared/bundle")
+    val parsed =
+      parseShare(
+        Intent(Intent.ACTION_SEND)
+          .setType("application/zip")
+          .putExtra(Intent.EXTRA_STREAM, archive),
+      )
+
+    requireNotNull(parsed)
+    assertEquals(listOf(SharedAttachmentKind.Document), parsed.attachments.map(SharedAttachment::kind))
+    assertEquals("application/zip", parsed.attachments.single().mimeType)
+    assertEquals("application/zip", resolveSharedAttachmentMimeType("application/octet-stream", "bundle.zip"))
+    assertTrue("application/zip" in SHARED_ATTACHMENT_MIME_ALLOWLIST)
+  }
+
+  @Test
   fun classifiesMixedBatchFromProviderMimeTypes() {
     val image = Uri.parse("content://mixed/image")
     val audio = Uri.parse("content://mixed/audio")

@@ -24,10 +24,11 @@ private const val inboxLaunchRequestCode = 4
 private const val inboxDetailMaxChars = 180
 
 /**
- * Turns Gateway attention events (the same five families that drive Web Push and
- * the Control UI Inbox) into a device-local notification ledger. The ledger is
- * the catch-up record: events observed while the app is away are re-derived from
- * Gateway state on the next connect and only new ids surface.
+ * Turns Gateway attention events into a device-local notification ledger split
+ * into two sources: Gateway-side attention (approvals, agent questions,
+ * scheduled-task failures, gateway updates) and node messages that the agent
+ * sends to this device. Reply-completed notifications are deliberately not
+ * produced; finished replies stay in the chat transcript.
  */
 internal class InboxNotificationRecorder(
   private val context: Context,
@@ -81,33 +82,6 @@ internal class InboxNotificationRecorder(
     }
   }
 
-  /** Recorded for the Inbox history only; the reply notifier owns the real pop. */
-  fun recordFinishedReply(
-    sessionKey: String,
-    agentId: String?,
-    runId: String,
-    text: String,
-  ) {
-    val id = runId.trim().takeIf(String::isNotEmpty) ?: return
-    record(
-      InboxNotification(
-        id = "finished:$id",
-        kind = InboxNotificationKind.Finished,
-        title = "回复完成",
-        detail =
-          text
-            .trim()
-            .replace(Regex("\\s+"), " ")
-            .take(120)
-            .ifEmpty { "回复已完成。" },
-        timestampMs = System.currentTimeMillis(),
-        sessionKey = sessionKey.trim().takeIf(String::isNotEmpty),
-        agentId = agentId?.trim()?.takeIf(String::isNotEmpty),
-      ),
-      notify = false,
-    )
-  }
-
   fun handleGatewayEvent(
     event: String,
     payloadJson: String?,
@@ -118,34 +92,8 @@ internal class InboxNotificationRecorder(
         .getOrNull()
         ?: return
     when (event) {
-      "task" -> recordTaskEvent(payload)
       "cron" -> recordCronEvent(payload)
     }
-  }
-
-  fun recordTaskFailure(
-    taskId: String,
-    title: String?,
-    detail: String?,
-    timestampMs: Long,
-  ) {
-    val id = taskId.trim().takeIf(String::isNotEmpty) ?: return
-    record(
-      InboxNotification(
-        id = "task:$id",
-        kind = InboxNotificationKind.TaskFailed,
-        title = title?.trim()?.takeIf(String::isNotEmpty) ?: "后台任务失败",
-        detail =
-          detail
-            ?.trim()
-            ?.replace(Regex("\\s+"), " ")
-            ?.takeIf(String::isNotEmpty)
-            ?.take(inboxDetailMaxChars)
-            ?: "后台任务失败，需要处理。",
-        timestampMs = timestampMs,
-      ),
-      notify = true,
-    )
   }
 
   fun recordCronAttention(
@@ -219,25 +167,6 @@ internal class InboxNotificationRecorder(
   ) {
     val added = prefs.recordInboxNotification(notification)
     if (added && notify) postInboxNotification(context, notification)
-  }
-
-  private fun recordTaskEvent(payload: JsonObject) {
-    if (payload.string("action")?.trim()?.lowercase() != "upserted") return
-    val task = payload["task"].asObjectOrNull() ?: return
-    val status = task.string("status")?.trim()?.lowercase() ?: return
-    if (status != "failed" && status != "timed_out") return
-    val taskId = task.string("id")?.trim().orEmpty()
-    if (taskId.isEmpty()) return
-    val timestampMs =
-      parseInboxTimestampMs(task.string("endedAt"))
-        ?: parseInboxTimestampMs(task.string("updatedAt"))
-        ?: System.currentTimeMillis()
-    recordTaskFailure(
-      taskId = taskId,
-      title = task.string("title"),
-      detail = task.string("error") ?: task.string("terminalSummary") ?: task.string("progressSummary"),
-      timestampMs = timestampMs,
-    )
   }
 
   private fun recordCronEvent(payload: JsonObject) {

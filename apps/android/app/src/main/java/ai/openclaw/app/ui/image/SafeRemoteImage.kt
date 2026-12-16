@@ -137,29 +137,53 @@ internal sealed interface RemoteImageResult {
 internal class SafeRemoteImageFetcher(
   private val webFetcher: SafeWebFetcher = SafeWebFetcher(),
 ) {
-  suspend fun fetch(url: String): RemoteImageResult {
-    val response =
-      webFetcher.fetch(
-        originalUrl = url,
-        accept = REMOTE_IMAGE_ACCEPT,
-        allowedContentTypes = remoteImageContentTypes,
-        maxBytes = REMOTE_IMAGE_BODY_MAX_BYTES,
-        rejectOversizedBody = true,
-      ) ?: return RemoteImageResult.Failed
-    if (response.contentType == "image/svg+xml") {
-      return RemoteImageResult.Svg(response.bytes)
+  /** Raw body fetch, shared by the avatar disk layer so it can persist bytes. */
+  suspend fun fetchBody(originalUrl: String): SafeWebBody? =
+    webFetcher.fetch(
+      originalUrl = originalUrl,
+      accept = REMOTE_IMAGE_ACCEPT,
+      allowedContentTypes = remoteImageContentTypes,
+      maxBytes = REMOTE_IMAGE_BODY_MAX_BYTES,
+      rejectOversizedBody = true,
+    )
+
+  /** Decodes a successfully fetched body into a renderable result. */
+  fun decode(body: SafeWebBody): RemoteImageResult {
+    if (body.contentType == "image/svg+xml") {
+      return RemoteImageResult.Svg(body.bytes)
     }
     val bitmap =
       decodeRemoteImageBitmap(
-        bytes = response.bytes,
-        expectedContentType = response.contentType,
+        bytes = body.bytes,
+        expectedContentType = body.contentType,
       ) ?: return RemoteImageResult.Failed
     return RemoteImageResult.Raster(bitmap)
   }
+
+  suspend fun fetch(url: String): RemoteImageResult {
+    val body = fetchBody(url) ?: return RemoteImageResult.Failed
+    return decode(body)
+  }
 }
+
+/** Persistent avatar layer, backed by the gateway image cache (Room). */
+internal interface RemoteAvatarDiskStore {
+  suspend fun load(url: String): ByteArray?
+
+  suspend fun save(
+    url: String,
+    bytes: ByteArray,
+  )
+}
+
+// Avatar rows fetched from absolute URLs; the storage page treats this prefix
+// and PROFILE_AVATAR_CACHE_SOURCE_PREFIX as the avatar cache group.
+internal const val REMOTE_AVATAR_CACHE_SOURCE_PREFIX = "remote-avatar:"
 
 internal class SafeRemoteImageStore(
   private val fetcher: suspend (String) -> RemoteImageResult,
+  private val bodyFetcher: (suspend (String) -> SafeWebBody?)? = null,
+  private val bodyDecoder: ((SafeWebBody) -> RemoteImageResult)? = null,
   maxBytes: Int = REMOTE_IMAGE_CACHE_MAX_BYTES,
 ) {
   private val minimumResultBytes = max(1, maxBytes / REMOTE_IMAGE_CACHE_ENTRIES)
@@ -176,6 +200,14 @@ internal class SafeRemoteImageStore(
         }
     }
 
+  /** Avatar disk layer; null means memory-only (tests). */
+  var diskStore: RemoteAvatarDiskStore? = null
+
+  /** Drops every in-memory entry, e.g. after the storage page cleared avatars. */
+  fun clearMemory() {
+    cache.evictAll()
+  }
+
   /** Synchronous cache probe so callers can paint a known image on the first frame. */
   fun peek(url: String): RemoteImageResult? = cache.get(url)
 
@@ -184,6 +216,43 @@ internal class SafeRemoteImageStore(
     val result = fetcher(url)
     cache.put(url, result)
     return result
+  }
+
+  /**
+   * Avatar path: memory, then the persistent layer, then network (whose bytes
+   * are persisted). A cold start paints avatars out of Room instead of
+   * re-fetching every URL, which is what made the roster flash on open.
+   */
+  suspend fun getWithDisk(url: String): RemoteImageResult {
+    cache.get(url)?.let { return it }
+    val disk = diskStore
+    val diskBytes = disk?.let { store -> runCatching { store.load(url) }.getOrNull() }
+    if (diskBytes != null) {
+      val stored = resultFromStoredBytes(diskBytes)
+      if (stored != null) {
+        cache.put(url, stored)
+        return stored
+      }
+    }
+    val body = bodyFetcher?.let { fetch -> runCatching { fetch(url) }.getOrNull() }
+    if (body != null && bodyDecoder != null) {
+      if (disk != null) runCatching { disk.save(url, body.bytes) }
+      val decoded = bodyDecoder(body)
+      cache.put(url, decoded)
+      return decoded
+    }
+    val fetched = fetcher(url)
+    cache.put(url, fetched)
+    return fetched
+  }
+
+  private fun resultFromStoredBytes(bytes: ByteArray): RemoteImageResult? {
+    if (bytes.isEmpty()) return null
+    if (remoteImageContentType(bytes) == "image/svg+xml") {
+      return RemoteImageResult.Svg(bytes)
+    }
+    val bitmap = decodeRemoteImageBitmap(bytes = bytes) ?: return null
+    return RemoteImageResult.Raster(bitmap)
   }
 }
 
@@ -363,7 +432,12 @@ internal val safePublicHttpClient: OkHttpClient =
 // Build the shared stores only after their public-only client; top-level initialization can
 // otherwise re-enter the client field and expose a null default to preview/avatar callers.
 private val safeRemoteImageFetcher = SafeRemoteImageFetcher()
-internal val safeRemoteImageStore = SafeRemoteImageStore(fetcher = safeRemoteImageFetcher::fetch)
+internal val safeRemoteImageStore =
+  SafeRemoteImageStore(
+    fetcher = safeRemoteImageFetcher::fetch,
+    bodyFetcher = safeRemoteImageFetcher::fetchBody,
+    bodyDecoder = safeRemoteImageFetcher::decode,
+  )
 
 /**
  * Runs a call so coroutine cancellation actually aborts the socket.

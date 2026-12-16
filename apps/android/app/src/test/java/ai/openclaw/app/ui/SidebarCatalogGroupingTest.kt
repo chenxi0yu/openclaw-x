@@ -340,6 +340,7 @@ class SidebarCatalogGroupingTest {
             selectedAgentId = "main",
             sessions = emptyList(),
             activeSessionKey = "main",
+            homeSessionKey = "agent:main:main",
             activeDestination = null,
             connection = GatewayConnectionDisplay(false, "Offline", null),
             visible = true,
@@ -428,6 +429,7 @@ class SidebarCatalogGroupingTest {
             selectedAgentId = "main",
             sessions = sessions,
             activeSessionKey = pinnedKey,
+            homeSessionKey = "agent:main:main",
             activeDestination = null,
             connection = GatewayConnectionDisplay(false, "Offline", null),
             visible = true,
@@ -447,7 +449,7 @@ class SidebarCatalogGroupingTest {
       }
       composeRule.onNodeWithText("Pinned").performScrollTo().performClick()
       composeRule.onNodeWithText("Pinned catalog session").performScrollTo().assertIsDisplayed()
-      composeRule.onNodeWithText("Recent").performScrollTo().performClick()
+      composeRule.onNodeWithTag("sidebar-sessions-header").performScrollTo().performClick()
       composeRule.onNodeWithText("Catalog recent session").performScrollTo().assertIsDisplayed()
 
       composeRule.runOnIdle {
@@ -518,6 +520,7 @@ class SidebarCatalogGroupingTest {
             selectedAgentId = "main",
             sessions = liveSessions.value,
             activeSessionKey = requireNotNull(adopted.sessionKey),
+            homeSessionKey = "agent:main:main",
             activeDestination = null,
             connection = GatewayConnectionDisplay(false, "Offline", null),
             visible = true,

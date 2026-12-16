@@ -7,6 +7,7 @@ import ai.openclaw.app.R
 import ai.openclaw.app.SessionCatalog
 import ai.openclaw.app.SessionCatalogEntry
 import ai.openclaw.app.SessionCatalogState
+import ai.openclaw.app.alwaysVisibleSidebarPages
 import ai.openclaw.app.chat.ChatSessionEntry
 import ai.openclaw.app.ui.chat.placementCategoryIcon
 import ai.openclaw.app.defaultSidebarPageOrder
@@ -27,6 +28,7 @@ import ai.openclaw.app.ui.design.clawSelectionTravel
 import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -35,6 +37,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -89,6 +95,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -216,14 +223,30 @@ internal fun updateSidebarDestinationVisibility(
   visible: Boolean,
 ): List<String> {
   val current = visibleIds.toSet()
-  if (!visible && destination.stableId in current && current.size == 1) return visibleIds
+  // Settings and Home are navigation anchors the sidebar refuses to hide, so a
+  // hide request for them only guarantees they stay visible.
   val updated =
-    if (visible) {
+    if (visible || destination.stableId in alwaysVisibleSidebarPages) {
       current + destination.stableId
     } else {
       current - destination.stableId
     }
   return SidebarDestination.entries.map(SidebarDestination::stableId).filter(updated::contains)
+}
+
+/**
+ * Home is the agent's rolling main session, not the whole Chat tab: it stays
+ * selected only while that exact conversation is open. "main" is the legacy
+ * alias ChatController resolves to the node-owned main session key.
+ */
+internal fun isSidebarHomeSessionActive(
+  chatSessionKey: String,
+  mainSessionKey: String,
+): Boolean {
+  val active = chatSessionKey.trim()
+  val main = mainSessionKey.trim()
+  if (main.isEmpty()) return false
+  return active == main || (active == "main" && main != "main")
 }
 
 private val Int.sign: Int
@@ -258,14 +281,19 @@ internal fun sidebarSessionPresentation(
   sessions: List<ChatSessionEntry>,
   knownGroups: List<String>,
   excludedSessionKeys: Set<String> = emptySet(),
+  homeSessionKey: String = "",
 ): SidebarSessionPresentation {
   val activeSessions = sidebarRecentSessions(sessions)
+  // Home represents the agent's main session, so the recent list never repeats
+  // that row; its unread/running state belongs to the Home destination.
+  val excluded =
+    if (homeSessionKey.isBlank()) excludedSessionKeys else excludedSessionKeys + homeSessionKey
   // Pins are no longer their own section; they stay in the single recent list and
   // sort to the top through sidebarRecentSessions, marked by the row's pin icon.
   // The recent list is never folded: every session stays visible.
   val recent =
     activeSessions.filter { session ->
-      session.key !in excludedSessionKeys
+      session.key !in excluded
     }
   return SidebarSessionPresentation(
     recentSections = groupSessionEntries(recent, knownGroups, separatePinned = false).filter { it.entries.isNotEmpty() },
@@ -458,7 +486,7 @@ internal fun sidebarPalette(colors: ClawColors): SidebarPalette =
   SidebarPalette(
     background = colors.canvas,
     elevated = colors.surfaceRaised,
-    selection = colors.accentSoft,
+    selection = colors.surfacePressed,
     text = colors.text,
     muted = colors.textMuted,
     hairline = colors.border,
@@ -474,6 +502,7 @@ internal fun OpenClawSidebar(
   selectedAgentId: String?,
   sessions: List<ChatSessionEntry>,
   activeSessionKey: String,
+  homeSessionKey: String,
   activeDestination: SidebarDestination?,
   connection: GatewayConnectionDisplay,
   visible: Boolean,
@@ -531,8 +560,8 @@ internal fun OpenClawSidebar(
   LaunchedEffect(searchFocused) {
     if (searchFocused) keyboard?.show()
   }
-  var pagesExpanded by rememberSaveable { mutableStateOf(true) }
   var pagesMenuMode by rememberSaveable { mutableStateOf(SidebarPagesMenuMode.Closed) }
+  val collapsedGroupKeys by viewModel.sidebarCollapsedGroups.collectAsState()
   var expandedCatalogIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
   // Session actions live in a long-press menu now, so the only remembered row
   // state is which session is waiting on a rename or delete confirmation.
@@ -560,8 +589,22 @@ internal fun OpenClawSidebar(
       sessions = sessions,
       knownGroups = storedGroups,
       excludedSessionKeys = catalogSessionKeys,
+      homeSessionKey = homeSessionKey,
     )
   val recentSections = recentPresentation.recentSections
+  // Home replaces the main session's list row; keep that row's attention on the
+  // destination so running/unread state never disappears from the drawer.
+  val homeActivity =
+    sessions
+      .firstOrNull { it.key == homeSessionKey }
+      ?.let { session ->
+        sidebarSessionActivity(
+          status = session.status,
+          lastRunError = session.lastRunError,
+          hasActiveRun = session.hasActiveRun,
+          unread = session.unread == true && activeDestination != SidebarDestination.Home,
+        )
+      }
   val orderedPages = orderedSidebarDestinations(pageOrder)
   val visiblePageIdSet = visiblePageIds.toSet()
   val setSessionPinned: (String, String?, Boolean) -> Unit = { key, ownerAgentId, pinned ->
@@ -637,7 +680,7 @@ internal fun OpenClawSidebar(
       currentSessionKey = activeSessionKey,
       filter = SessionFilter.Recent,
       recentFirst = true,
-    )
+    ).filterNot { it.key == homeSessionKey }
 
   Box(
     modifier =
@@ -722,13 +765,11 @@ internal fun OpenClawSidebar(
         } else {
           SidebarPagesHeader(
             rowHost = rowHost,
-            expanded = pagesExpanded,
             menuMode = pagesMenuMode,
             destinations = orderedPages,
             visiblePageIds = visiblePageIdSet,
             activeDestination = activeDestination,
             palette = palette,
-            onToggleExpanded = { pagesExpanded = !pagesExpanded },
             onMenuModeChange = { pagesMenuMode = it },
             onSelectDestination = onSelectDestination,
             onVisibilityChange = { destination, visible ->
@@ -755,84 +796,84 @@ internal fun OpenClawSidebar(
             },
             onDragActiveChange = onDragActiveChange,
           )
-          if (pagesExpanded) {
-            val pageRows = orderedPages.filter { it.stableId in visiblePageIdSet }
-            var pageRowHeightPx by remember { mutableIntStateOf(0) }
-            val selectedRowIndex = activeDestination?.let { pageRows.indexOf(it) } ?: -1
-            // One card travels between slots instead of every row repainting its own highlight, so
-            // a tap reads as the sidebar picking a page while that page fades in beside it.
-            val selectionTop by
-              animateFloatAsState(
-                targetValue = if (selectedRowIndex >= 0) selectedRowIndex * pageRowHeightPx.toFloat() else 0f,
-                // Snap for the first frame: the row height only becomes known during layout, and
-                // springing from an unmeasured slot would slide the card on drawer open.
-                animationSpec = if (pageRowHeightPx > 0) clawSelectionTravel() else snap(),
-                label = "sidebar selection row",
-              )
-            val selectionAlpha by
-              animateFloatAsState(
-                targetValue = if (selectedRowIndex >= 0) 1f else 0f,
-                animationSpec = tween(140),
-                label = "sidebar selection alpha",
-              )
-            // Grow, travel, settle: the card swells as it leaves and deflates into the new slot.
-            // Only between two real rows, so opening the drawer on the current page never bounces.
-            val selectionScale = remember { Animatable(1f) }
-            var lastSelectedRowIndex by remember { mutableIntStateOf(-1) }
-            LaunchedEffect(selectedRowIndex) {
-              if (lastSelectedRowIndex >= 0 && selectedRowIndex >= 0 && lastSelectedRowIndex != selectedRowIndex) {
-                selectionScale.animateTo(SIDEBAR_SELECTION_PULSE_SCALE, tween(110, easing = FastOutSlowInEasing))
-                selectionScale.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
-              }
-              lastSelectedRowIndex = selectedRowIndex
+          val pageRows = orderedPages.filter { it.stableId in visiblePageIdSet }
+          var pageRowHeightPx by remember { mutableIntStateOf(0) }
+          val selectedRowIndex = activeDestination?.let { pageRows.indexOf(it) } ?: -1
+          // One card travels between slots instead of every row repainting its own highlight, so
+          // a tap reads as the sidebar picking a page while that page fades in beside it.
+          val selectionTop by
+            animateFloatAsState(
+              targetValue = if (selectedRowIndex >= 0) selectedRowIndex * pageRowHeightPx.toFloat() else 0f,
+              // Snap for the first frame: the row height only becomes known during layout, and
+              // springing from an unmeasured slot would slide the card on drawer open.
+              animationSpec = if (pageRowHeightPx > 0) clawSelectionTravel() else snap(),
+              label = "sidebar selection row",
+            )
+          val selectionAlpha by
+            animateFloatAsState(
+              targetValue = if (selectedRowIndex >= 0) 1f else 0f,
+              animationSpec = tween(140),
+              label = "sidebar selection alpha",
+            )
+          // Grow, travel, settle: the card swells as it leaves and deflates into the new slot.
+          // Only between two real rows, so opening the drawer on the current page never bounces.
+          val selectionScale = remember { Animatable(1f) }
+          var lastSelectedRowIndex by remember { mutableIntStateOf(-1) }
+          LaunchedEffect(selectedRowIndex) {
+            if (lastSelectedRowIndex >= 0 && selectedRowIndex >= 0 && lastSelectedRowIndex != selectedRowIndex) {
+              selectionScale.animateTo(SIDEBAR_SELECTION_PULSE_SCALE, tween(110, easing = FastOutSlowInEasing))
+              selectionScale.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
             }
-            Box(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .drawBehind {
-                    if (pageRowHeightPx > 0 && selectionAlpha > 0f) {
-                      scale(
-                        scaleX = selectionScale.value,
-                        scaleY = selectionScale.value,
-                        pivot = Offset(size.width / 2f, selectionTop + pageRowHeightPx / 2f),
-                      ) {
-                        drawRoundRect(
-                          color = palette.selection.copy(alpha = palette.selection.alpha * selectionAlpha),
-                          topLeft = Offset(0f, selectionTop),
-                          size = Size(size.width, pageRowHeightPx.toFloat()),
-                          cornerRadius = CornerRadius(ClawGlassMenuDefaults.CornerRadius.toPx()),
-                        )
-                      }
+            lastSelectedRowIndex = selectedRowIndex
+          }
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                  if (pageRowHeightPx > 0 && selectionAlpha > 0f) {
+                    scale(
+                      scaleX = selectionScale.value,
+                      scaleY = selectionScale.value,
+                      pivot = Offset(size.width / 2f, selectionTop + pageRowHeightPx / 2f),
+                    ) {
+                      drawRoundRect(
+                        color = palette.selection.copy(alpha = palette.selection.alpha * selectionAlpha),
+                        topLeft = Offset(0f, selectionTop),
+                        size = Size(size.width, pageRowHeightPx.toFloat()),
+                        cornerRadius = CornerRadius(ClawGlassMenuDefaults.CornerRadius.toPx()),
+                      )
                     }
-                  },
-            ) {
-              Column {
-                pageRows.forEach { destination ->
-                  key(destination.stableId) {
-                    SidebarNavigationRow(
-                      destination = destination,
-                      rowHost = rowHost,
-                      palette = palette,
-                      modifier = Modifier.onSizeChanged { pageRowHeightPx = it.height },
-                      onClick = { onSelectDestination(destination) },
-                      onMove = { direction ->
-                        viewModel.setSidebarPageOrder(
-                          moveSidebarDestination(
-                            pageIds = pageOrder,
-                            destinationId = destination.stableId,
-                            direction = direction,
-                            visiblePageIds = visiblePageIdSet,
-                          ),
-                        )
-                      },
-                      onDragActiveChange = onDragActiveChange,
-                    )
                   }
+                },
+          ) {
+            Column {
+              pageRows.forEach { destination ->
+                key(destination.stableId) {
+                  SidebarNavigationRow(
+                    destination = destination,
+                    rowHost = rowHost,
+                    activity = homeActivity.takeIf { destination == SidebarDestination.Home },
+                    palette = palette,
+                    modifier = Modifier.onSizeChanged { pageRowHeightPx = it.height },
+                    onClick = { onSelectDestination(destination) },
+                    onMove = { direction ->
+                      viewModel.setSidebarPageOrder(
+                        moveSidebarDestination(
+                          pageIds = pageOrder,
+                          destinationId = destination.stableId,
+                          direction = direction,
+                          visiblePageIds = visiblePageIdSet,
+                        ),
+                      )
+                    },
+                    onDragActiveChange = onDragActiveChange,
+                  )
                 }
               }
             }
           }
+          SidebarSectionDivider(palette)
           if (catalogAvailable) {
             when {
               // A catalog still loading with nothing discovered yet simply stays
@@ -926,12 +967,13 @@ internal fun OpenClawSidebar(
             }
           }
 
-          // Recent sessions are always listed: a collapsible section hid the only
-          // route to a conversation behind one extra tap.
+          // Sessions are always listed below the pages: a collapsible section hid
+          // the only route to a conversation behind one extra tap. The heading
+          // uses the same "Threads" wording as the pages entry and search header.
           SidebarSectionTitle(
-            nativeString("Recent"),
+            nativeString("Threads"),
             palette,
-            Modifier.padding(top = 10.dp),
+            Modifier.padding(top = 10.dp).testTag("sidebar-sessions-header"),
             loading = catalogState.loading,
           )
           if (recentSections.isEmpty()) {
@@ -942,40 +984,86 @@ internal fun OpenClawSidebar(
               modifier = Modifier.padding(horizontal = 40.dp, vertical = 10.dp),
             )
           } else {
-            recentSections.forEach { section ->
+            recentSections.forEachIndexed { index, section ->
               val sectionTitle = section.title
+              val groupKey = sectionTitle ?: ""
+              val collapsed = sectionTitle != null && groupKey in collapsedGroupKeys
               sectionTitle?.let { title ->
                 SidebarGroupHeader(
                   title = title,
-                  icon = if (section.isCategory) placementCategoryIcon(categoryIcons[title]) else null,
+                  // Structural "Ungrouped" is still a section with an identity:
+                  // same glyph as its row in the "添加到分组" picker so the two
+                  // surfaces read as one concept.
+                  icon =
+                    if (section.isCategory) {
+                      placementCategoryIcon(categoryIcons[title])
+                    } else {
+                      MiuixIcons.Medium.MiuixAll
+                    },
                   canManage = canMutateSessions && section.isCategory,
+                  expanded = !collapsed,
                   palette = palette,
+                  onToggleExpanded = {
+                    viewModel.setSidebarCollapsedGroups(
+                      if (groupKey in collapsedGroupKeys) {
+                        collapsedGroupKeys - groupKey
+                      } else {
+                        collapsedGroupKeys + groupKey
+                      },
+                    )
+                  },
                   onRename = { renameGroupTarget = title },
                   onDelete = { deleteGroupTarget = title },
                 )
               }
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                section.entries.forEach { session ->
-                  SidebarSessionRow(
-                    session = session,
-                    selected = session.key == activeSessionKey,
-                    palette = palette,
-                    onClick = { onSelectSession(session) },
-                    menuContent =
-                      sidebarSessionMenu(
-                        session = session,
-                        canMutate = canMutateSessions,
-                        groups = knownGroupNames,
-                        categoryIcons = categoryIcons,
-                        onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
-                        onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
-                        onAssignGroup = { group -> setSessionGroup(session, group) },
-                        onNewGroup = { newGroupSessionTarget = session },
-                        onRename = { renameSessionTarget = session },
-                        onDelete = { deleteSessionTarget = session },
-                      ),
-                  )
+              val groupBlur by
+                animateFloatAsState(
+                  targetValue = if (collapsed) 14f else 0f,
+                  animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                  label = "sidebar group blur",
+                )
+              AnimatedVisibility(
+                visible = !collapsed,
+                enter =
+                  expandVertically(
+                    animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+                    expandFrom = Alignment.Top,
+                  ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                exit =
+                  shrinkVertically(
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    shrinkTowards = Alignment.Top,
+                  ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+              ) {
+                Column(
+                  modifier = Modifier.blur(groupBlur.dp),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  section.entries.forEach { session ->
+                    SidebarSessionRow(
+                      session = session,
+                      selected = session.key == activeSessionKey,
+                      palette = palette,
+                      onClick = { onSelectSession(session) },
+                      menuContent =
+                        sidebarSessionMenu(
+                          session = session,
+                          canMutate = canMutateSessions,
+                          groups = knownGroupNames,
+                          categoryIcons = categoryIcons,
+                          onSetPinned = { pinned -> setSessionPinned(session.key, session.ownerAgentId, pinned) },
+                          onSetUnread = { unread -> setSessionUnread(session.key, session.ownerAgentId, unread) },
+                          onAssignGroup = { group -> setSessionGroup(session, group) },
+                          onNewGroup = { newGroupSessionTarget = session },
+                          onRename = { renameSessionTarget = session },
+                          onDelete = { deleteSessionTarget = session },
+                        ),
+                    )
+                  }
                 }
+              }
+              if (index < recentSections.lastIndex) {
+                SidebarSectionDivider(palette)
               }
             }
           }
@@ -1210,19 +1298,19 @@ private fun SidebarAgentFallback(
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
   val shape = remember { RoundedCornerShape(percent = 50) }
-  Box(modifier = modifier.height(SidebarControlHeight).clip(shape)) {
+  Box(modifier = modifier.height(SidebarControlHeight)) {
     if (backdrop != null) {
       Box(
         modifier =
           Modifier
             .matchParentSize()
-            .graphicsLayer { alpha = chromeAlpha }
+            .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, shape, dark) }
             .clip(shape)
             .clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp),
       )
     }
     Row(
-      modifier = Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp),
+      modifier = Modifier.fillMaxSize().padding(start = 9.dp, end = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1258,7 +1346,6 @@ private fun SidebarGlassIconButton(
       modifier
         .clawPressDrag(pressDrag)
         .size(controlSize)
-        .clip(CircleShape)
         .clickable(
           enabled = enabled,
           interactionSource = interaction,
@@ -1278,7 +1365,7 @@ private fun SidebarGlassIconButton(
         modifier =
           Modifier
             .matchParentSize()
-            .graphicsLayer { alpha = chromeAlpha }
+            .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, CircleShape, dark) }
             .clip(CircleShape)
             .clawLiquidGlassMaterial(backdrop, dark, CircleShape, blurRadius = 3.dp),
       )
@@ -1383,7 +1470,6 @@ private fun SidebarPresencePill(
       Modifier
         .clawPressDrag(pressDrag)
         .height(SidebarBottomControlHeight)
-        .clip(shape)
         .clickable(
           interactionSource = interaction,
           indication = null,
@@ -1399,6 +1485,7 @@ private fun SidebarPresencePill(
         modifier =
           Modifier
             .matchParentSize()
+            .graphicsLayer { applyClawGlassCapsuleShadow(1f, shape, dark) }
             .clip(shape)
             .clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp),
       )
@@ -1543,13 +1630,11 @@ private fun sidebarSessionMenu(
 @Composable
 private fun SidebarPagesHeader(
   rowHost: SidebarRowHost,
-  expanded: Boolean,
   menuMode: SidebarPagesMenuMode,
   destinations: List<SidebarDestination>,
   visiblePageIds: Set<String>,
   activeDestination: SidebarDestination?,
   palette: SidebarPalette,
-  onToggleExpanded: () -> Unit,
   onMenuModeChange: (SidebarPagesMenuMode) -> Unit,
   onSelectDestination: (SidebarDestination) -> Unit,
   onVisibilityChange: (SidebarDestination, Boolean) -> Unit,
@@ -1561,25 +1646,13 @@ private fun SidebarPagesHeader(
     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Row(
-      modifier =
-        Modifier
-          .weight(1f)
-          .heightIn(min = 44.dp)
-          .clip(RoundedCornerShape(ClawGlassMenuDefaults.CornerRadius))
-          .clickable(role = Role.Button, onClick = onToggleExpanded)
-          .padding(horizontal = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      SidebarChevron(expanded = expanded, palette = palette)
-      Text(
-        text = nativeString("Pages"),
-        style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp),
-        color = palette.muted,
-        maxLines = 1,
-      )
-    }
+    Text(
+      text = nativeString("Pages"),
+      modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+      style = ClawTheme.type.caption.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp),
+      color = palette.muted,
+      maxLines = 1,
+    )
 
     Box {
       IconButton(
@@ -1660,12 +1733,17 @@ private fun SidebarPagesHeader(
             destinations.forEach { destination ->
               key(destination.stableId) {
                 val visible = destination.stableId in visiblePageIds
+                val locked = destination.stableId in alwaysVisibleSidebarPages
                 SidebarNavigationRow(
                   destination = destination,
                   rowHost = rowHost,
                   pinned = visible,
+                  locked = locked,
                   palette = palette,
-                  onClick = { onVisibilityChange(destination, !visible) },
+                  onClick = {
+                    // Settings and Home are navigation anchors and cannot be hidden.
+                    if (!locked) onVisibilityChange(destination, !visible)
+                  },
                   onMove = { direction -> onMove(destination, direction) },
                   onDragActiveChange = onDragActiveChange,
                 )

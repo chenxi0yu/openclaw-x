@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +65,31 @@ class ShellScreenLogicTest {
     assertTrue(AppearanceThemeMode.System.isDark(systemDark = true))
     assertTrue(AppearanceThemeMode.Dark.isDark(systemDark = false))
     assertFalse(AppearanceThemeMode.Light.isDark(systemDark = true))
+  }
+
+  @Test
+  fun sidebarHomeSelectsOnlyWhileTheMainSessionConversationIsOpen() {
+    val nav = ShellNavigation()
+    nav.selectTab(Tab.Chat)
+    assertEquals(SidebarDestination.Home, shellSidebarDestination(nav, homeActive = true))
+    // Any other chat (or a new-chat draft) leaves the pages list neutral.
+    assertNull(shellSidebarDestination(nav, homeActive = false))
+  }
+
+  @Test
+  fun sidebarDestinationForOtherTabsIgnoresTheHomeSession() {
+    val nav = ShellNavigation()
+    nav.selectTab(Tab.Overview)
+    assertEquals(SidebarDestination.Work, shellSidebarDestination(nav, homeActive = true))
+
+    nav.selectTab(Tab.Sessions)
+    assertEquals(SidebarDestination.Threads, shellSidebarDestination(nav, homeActive = true))
+
+    nav.openSettingsRoute(SettingsRoute.Gateway)
+    assertEquals(SidebarDestination.Settings, shellSidebarDestination(nav, homeActive = true))
+
+    nav.openSettingsRoute(SettingsRoute.Skills)
+    assertEquals(SidebarDestination.Skills, shellSidebarDestination(nav, homeActive = true))
   }
 
   @Test

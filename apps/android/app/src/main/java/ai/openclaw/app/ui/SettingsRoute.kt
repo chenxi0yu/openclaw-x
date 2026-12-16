@@ -2,6 +2,7 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.i18n.NativeText
 import ai.openclaw.app.i18n.nativeText
+import ai.openclaw.app.i18n.verbatimText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cloud
@@ -29,6 +30,7 @@ internal enum class SettingsCategory(
   PhonePrivacy(nativeText("Phone context & privacy")),
   ProfileDevice(nativeText("Profile & device")),
   Diagnostics(nativeText("Diagnostics")),
+  Storage(verbatimText("储存")),
 }
 
 internal enum class SettingsRoute(
@@ -61,6 +63,7 @@ internal enum class SettingsRoute(
   Health(nativeText("Health"), Icons.Default.Settings, SettingsCategory.Diagnostics),
   About(nativeText("About"), Icons.Default.Storage, SettingsCategory.ProfileDevice),
   Licenses(nativeText("Licenses"), Icons.Default.Storage, SettingsCategory.ProfileDevice),
+  Storage(verbatimText("储存"), Icons.Default.Storage, SettingsCategory.Storage),
   ;
 
   fun isAvailable(desktopObserveAvailable: Boolean): Boolean = this != Desktop || desktopObserveAvailable

@@ -1,8 +1,11 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.chat.AndroidClientDatabases
-import ai.openclaw.app.chat.BackgroundTask
 import ai.openclaw.app.chat.CachedImage
+import ai.openclaw.app.chat.CachedImageInfo
+import ai.openclaw.app.ui.image.REMOTE_AVATAR_CACHE_SOURCE_PREFIX
+import ai.openclaw.app.ui.image.RemoteAvatarDiskStore
+import ai.openclaw.app.ui.image.safeRemoteImageStore
 import ai.openclaw.app.chat.ChatActiveRunPresentation
 import ai.openclaw.app.chat.ChatAgentSessionSelectionOwner
 import ai.openclaw.app.chat.ChatCacheScope
@@ -160,7 +163,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -266,27 +268,8 @@ private data class SessionCatalogProgressOwner(
 
 internal const val WEAR_AGENT_PULSE_PHONE_BUDGET_MILLIS = 8_000L
 
-internal data class WearAgentPulseReads<Tasks, Swarm>(
-  val tasks: Tasks?,
-  val swarm: Swarm?,
-)
-
-internal suspend fun <Tasks, Swarm> readWearAgentPulseConcurrently(
-  readTasks: suspend () -> Tasks,
-  readSwarm: suspend () -> Swarm,
+internal suspend fun <T> readWearAgentPulseComponent(
   budgetMillis: Long = WEAR_AGENT_PULSE_PHONE_BUDGET_MILLIS,
-): WearAgentPulseReads<Tasks, Swarm> =
-  coroutineScope {
-    val tasks = async { readWearAgentPulseComponent(budgetMillis, readTasks) }
-    val swarm = async { readWearAgentPulseComponent(budgetMillis, readSwarm) }
-    WearAgentPulseReads(
-      tasks = tasks.await(),
-      swarm = swarm.await(),
-    )
-  }
-
-private suspend fun <T> readWearAgentPulseComponent(
-  budgetMillis: Long,
   read: suspend () -> T,
 ): T? =
   try {
@@ -1844,23 +1827,18 @@ class NodeRuntime private constructor(
     val gatewayScope = captureGatewayDataScope()
     val agentId = currentWearAgentId()
     val connected = gatewayScope != null && operatorSession.isReady()
-    val reads =
+    val swarmSnapshot =
       if (connected && agentId != null) {
-        readWearAgentPulseConcurrently(
-          readTasks = { listBackgroundTasks(agentId) },
-          readSwarm = {
-            requestedSessionKey?.let { sessionKey ->
-              chat.readSwarmSnapshotFor(sessionKey, agentId)
-            }
-          },
-        )
+        readWearAgentPulseComponent {
+          requestedSessionKey?.let { sessionKey ->
+            chat.readSwarmSnapshotFor(sessionKey, agentId)
+          }
+        }
       } else {
         null
       }
-    val tasks = reads?.tasks
-    val swarmSnapshot = reads?.swarm
     // Capture every projection input before the final route check so a route
-    // change cannot mix a current task result with later-route aggregates.
+    // change cannot mix a current swarm result with later-route aggregates.
     val approvals = currentWearAgentPulseApprovals()
     val routeStillCurrent =
       gatewayScope?.let { capturedScope ->
@@ -1875,7 +1853,6 @@ class NodeRuntime private constructor(
         swarmSnapshot?.isAvailableFor(requestedSessionKey) == true
     return projectWearAgentPulse(
       gatewayConnected = routeStillCurrent,
-      tasks = tasks.takeIf { routeStillCurrent },
       swarmAvailable = swarmAvailable,
       swarmGroups = if (swarmAvailable) swarmSnapshot.groups else emptyList(),
       pendingApprovalCount = approvals.pendingCount,
@@ -2199,14 +2176,11 @@ class NodeRuntime private constructor(
           onSessionDeleted = ::publishChatSessionDeletion,
           onOfflineDefaultAgentRestored = ::syncMainSessionKey,
           onAssistantReplyFinalized = { owner, runId, text ->
-            inboxNotificationRecorder.recordFinishedReply(
-              sessionKey = owner.sessionKey,
-              agentId = owner.agentId,
-              runId = runId,
-              text = text,
-            )
-            if (!_isForeground.value) {
-              ConversationReplyNotifier(appContext).show(owner, runId, text)
+            // Finished replies stay out of the Inbox ledger. The high-priority
+            // chat notification pops in the background, on other shell pages,
+            // and for other conversations — only the finishing chat stays quiet.
+            if (!isViewingFinishingChat(owner)) {
+              conversationReplyNotifier.show(owner, runId, text)
             }
           },
         )
@@ -2232,6 +2206,8 @@ class NodeRuntime private constructor(
 
   private val agentRunLiveUpdateNotifier by lazy { AgentRunLiveUpdateNotifier(appContext) }
 
+  private val conversationReplyNotifier by lazy { ConversationReplyNotifier(appContext) }
+
   private val inboxNotificationRecorder by lazy {
     InboxNotificationRecorder(context = appContext, prefs = prefs, json = json)
   }
@@ -2240,6 +2216,31 @@ class NodeRuntime private constructor(
     get() = chat.runActivityPhase
 
   init {
+    // Avatar URLs resolve through the same Room image cache as the profile
+    // avatar, so agent/roster avatars survive cold starts instead of flashing.
+    safeRemoteImageStore.diskStore =
+      object : RemoteAvatarDiskStore {
+        override suspend fun load(url: String): ByteArray? {
+          val gatewayId = currentGatewayProfileGatewayId() ?: return null
+          return runCatching {
+            chatTranscriptCache.loadImage(gatewayId, "$REMOTE_AVATAR_CACHE_SOURCE_PREFIX$url")
+          }.getOrNull()?.bytes
+        }
+
+        override suspend fun save(
+          url: String,
+          bytes: ByteArray,
+        ) {
+          val gatewayId = currentGatewayProfileGatewayId() ?: return
+          runCatching {
+            chatTranscriptCache.saveImage(
+              gatewayId,
+              "$REMOTE_AVATAR_CACHE_SOURCE_PREFIX$url",
+              CachedImage(bytes = bytes, mimeType = ""),
+            )
+          }
+        }
+      }
     hydrateAgentCatalogFromCache(prefs.gatewayRegistry.activeStableId.value)
     // Bind only after the cache restore so the very first frame opens the agent the user
     // picked last time; binding at construction used to start on the default agent.
@@ -2259,6 +2260,22 @@ class NodeRuntime private constructor(
       }
       scope.launch {
         chat.sessionKey.collect { syncViewerPresence() }
+      }
+      // WeChat-style read state: entering a chat clears its reply/send-failure
+      // notification, even when the app was opened without tapping the notification.
+      scope.launch {
+        combine(
+          combine(_isForeground, _conversationScreenVisible) { foreground, visible -> foreground && visible },
+          chat.sessionKey,
+          chat.sessionOwnerAgentId,
+          prefs.gatewayRegistry.activeStableId,
+          gatewayDefaultAgentId,
+        ) { viewing, _, _, _, _ -> viewing }
+          .collect { viewing ->
+            if (!viewing) return@collect
+            val owner = chat.currentChatComposerOwner() ?: return@collect
+            conversationReplyNotifier.cancelConversation(owner)
+          }
       }
     }
   }
@@ -3305,10 +3322,6 @@ class NodeRuntime private constructor(
   val chatOutboxItems: StateFlow<List<ChatOutboxItem>> = chat.outboxItems
   val chatOutboxPresentationRestored: StateFlow<Boolean> = chat.outboxPresentationRestored
 
-  suspend fun listBackgroundTasks(agentId: String): List<BackgroundTask> = chat.listBackgroundTasks(agentId)
-
-  suspend fun getBackgroundTask(taskId: String): BackgroundTask = chat.getBackgroundTask(taskId)
-
   fun retryChatOutboxCommand(id: String) = chat.retryOutboxCommand(id)
 
   fun deleteChatOutboxCommand(id: String) = chat.deleteOutboxCommand(id)
@@ -3973,6 +3986,23 @@ class NodeRuntime private constructor(
     }
     // Don't re-enable on active=true; mic toggle drives that
   }
+
+  private val _conversationScreenVisible = MutableStateFlow(false)
+
+  /**
+   * The shell's conversation tab is the visible screen. Reply notifications
+   * stay quiet only while the user is looking at the chat that finished;
+   * every other foreground page still gets the completion alert.
+   */
+  fun setConversationScreenVisible(visible: Boolean) {
+    if (mode == NodeRuntimeMode.ScreenshotFixture) return
+    _conversationScreenVisible.value = visible
+  }
+
+  private fun isViewingFinishingChat(owner: ChatComposerOwner): Boolean =
+    _isForeground.value &&
+      _conversationScreenVisible.value &&
+      chat.isCurrentChatComposerOwner(owner)
 
   fun setMicEnabled(value: Boolean) {
     setVoiceCaptureMode(if (value) VoiceCaptureMode.ManualMic else VoiceCaptureMode.Off)
@@ -5703,10 +5733,37 @@ class NodeRuntime private constructor(
     inboxPersonAvatarCache.get(id)?.let { return it }
     return inboxPersonAvatarMutex.withLock {
       inboxPersonAvatarCache.get(id)?.let { return@withLock it }
+      val gatewayId = currentGatewayProfileGatewayId()
+      val source = "$PROFILE_AVATAR_CACHE_SOURCE_PREFIX$id"
+      // The roster shares the profile-avatar cache rows, so a cold start paints
+      // from Room instead of re-fetching every avatar over HTTP.
+      suspend fun cachedAvatar(): GatewayProfileAvatarImage? =
+        gatewayId?.let { gid ->
+          runCatching { chatTranscriptCache.loadImage(gid, source) }.getOrNull()?.let { cached ->
+            GatewayProfileAvatarImage(
+              bytes = cached.bytes,
+              mimeType = cached.mimeType.takeIf(String::isNotBlank),
+            )
+          }
+        }
+      cachedAvatar()?.let { cached ->
+        inboxPersonAvatarCache.put(id, cached)
+        return@withLock cached
+      }
       val page = _gatewayControlPage.value ?: return@withLock null
       when (val fetched = fetchGatewayProfileAvatar(page, id, 0L)) {
-        is GatewayProfileAvatarFetchResult.Success ->
+        is GatewayProfileAvatarFetchResult.Success -> {
+          gatewayId?.let { gid ->
+            runCatching {
+              chatTranscriptCache.saveImage(
+                gid,
+                source,
+                CachedImage(bytes = fetched.image.bytes, mimeType = fetched.image.mimeType.orEmpty()),
+              )
+            }
+          }
           fetched.image.also { inboxPersonAvatarCache.put(id, it) }
+        }
 
         GatewayProfileAvatarFetchResult.NotFound,
         is GatewayProfileAvatarFetchResult.Failure,
@@ -6013,7 +6070,42 @@ class NodeRuntime private constructor(
     return deleteSessionShareRequest(page = page, id = id)
   }
 
-  internal suspend fun clearChatImageCache() = chatTranscriptCache.clearImages()
+  /**
+   * Cached image inventory for the storage page, grouped into profile/agent
+   * avatars vs. message photos. Bound to the active gateway's cache rows.
+   */
+  internal suspend fun loadStorageCacheSummary(): StorageCacheSummary {
+    val gatewayId = currentGatewayProfileGatewayId() ?: return StorageCacheSummary()
+    val images =
+      runCatching { chatTranscriptCache.listImages(gatewayId) }.getOrDefault(emptyList())
+    fun isAvatarSource(source: String): Boolean =
+      source.startsWith(PROFILE_AVATAR_CACHE_SOURCE_PREFIX) ||
+        source.startsWith(REMOTE_AVATAR_CACHE_SOURCE_PREFIX)
+    return StorageCacheSummary(
+      avatars = images.filter { isAvatarSource(it.source) },
+      photos = images.filterNot { isAvatarSource(it.source) },
+    )
+  }
+
+  /** Deletes the avatar rows and drops the in-memory roster copies with them. */
+  internal suspend fun deleteAvatarImageCache() {
+    val gatewayId = currentGatewayProfileGatewayId() ?: return
+    chatTranscriptCache.deleteProfileAvatarImages(gatewayId)
+    inboxPersonAvatarCache.evictAll()
+    safeRemoteImageStore.clearMemory()
+  }
+
+  /** Deletes every message photo row; images re-fetch from the gateway on next view. */
+  internal suspend fun deletePhotoImageCache() {
+    val gatewayId = currentGatewayProfileGatewayId() ?: return
+    chatTranscriptCache.deleteTranscriptImages(gatewayId)
+  }
+
+  /** Raw bytes for a storage-page thumbnail; null when the row is already gone. */
+  internal suspend fun loadStorageImageBytes(source: String): ByteArray? {
+    val gatewayId = currentGatewayProfileGatewayId() ?: return null
+    return runCatching { chatTranscriptCache.loadImage(gatewayId, source) }.getOrNull()?.bytes
+  }
 
   internal suspend fun loadChatMediaArtifact(
     artifactId: String,
@@ -6069,18 +6161,9 @@ class NodeRuntime private constructor(
   suspend fun renameChatSessionGroup(
     from: String,
     to: String,
-  ) {
-    chat.renameSessionGroup(from = from, to = to)
-  }
+  ): Boolean = chat.renameSessionGroup(from = from, to = to)
 
-  suspend fun dissolveChatSessionGroup(group: String) {
-    chat.dissolveSessionGroup(group)
-  }
-
-  /** Registers a still-empty group on the gateway so it is shared, not device-local. */
-  suspend fun registerChatSessionGroup(group: String) {
-    chat.registerSessionGroup(group)
-  }
+  suspend fun dissolveChatSessionGroup(group: String): Boolean = chat.dissolveSessionGroup(group)
 
   internal suspend fun deleteChatSession(
     key: String,
@@ -6255,8 +6338,6 @@ class NodeRuntime private constructor(
   fun updateChatNewPlacement(selection: ChatPlacementSelection) {
     chat.updateNewChatPlacement(selection)
   }
-
-  suspend fun loadChatSessionGroups(): List<String> = chat.loadSessionGroups()
 
   suspend fun loadChatPlacementDevices(): List<ChatPlacementDevice> = chat.loadPlacementDevices()
 
@@ -8805,49 +8886,12 @@ class NodeRuntime private constructor(
 
   /**
    * Rebuilds attention notifications that fired while this app was away from
-   * Gateway state: failed background tasks and failed scheduled runs from the
-   * last day. Pending approvals and questions arrive through their own state
-   * collectors; already-seen ids are dropped by the local ledger.
+   * Gateway state: failed scheduled runs from the last day. Pending approvals
+   * and questions arrive through their own state collectors; already-seen ids
+   * are dropped by the local ledger.
    */
   private suspend fun refreshInboxAttentionFromGateway() {
     val gatewayScope = captureGatewayDataScope() ?: return
-    val sinceMs = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-    runCatching {
-      val params =
-        buildJsonObject {
-          put(
-            "status",
-            buildJsonArray {
-              add(JsonPrimitive("failed"))
-              add(JsonPrimitive("timed_out"))
-            },
-          )
-          put("limit", JsonPrimitive(20))
-        }
-      val response = requestGatewayData(gatewayScope, "tasks.list", params.toString())
-      val tasks = json.parseToJsonElement(response).asObjectOrNull()?.get("tasks") as? JsonArray
-      tasks.orEmpty().forEach { element ->
-        val task = element.asObjectOrNull() ?: return@forEach
-        val status = task["status"].asStringOrNull()?.trim()?.lowercase()
-        if (status != "failed" && status != "timed_out") return@forEach
-        val taskId = task["id"].asStringOrNull()?.trim().orEmpty()
-        if (taskId.isEmpty()) return@forEach
-        val failedAtMs =
-          parseInboxTimestampMs(task["endedAt"].asStringOrNull())
-            ?: parseInboxTimestampMs(task["updatedAt"].asStringOrNull())
-            ?: return@forEach
-        if (failedAtMs < sinceMs) return@forEach
-        inboxNotificationRecorder.recordTaskFailure(
-          taskId = taskId,
-          title = task["title"].asStringOrNull(),
-          detail =
-            task["error"].asStringOrNull()
-              ?: task["terminalSummary"].asStringOrNull()
-              ?: task["progressSummary"].asStringOrNull(),
-          timestampMs = failedAtMs,
-        )
-      }
-    }
     runCatching {
       // Control UI attention semantics: a failure only counts while the job is
       // still enabled, plus auto-disabled jobs (the escalated failure state).
@@ -10889,3 +10933,9 @@ private fun gatewayControlPageTlsFingerprint(
   prefs
     .loadGatewayTlsFingerprint(endpoint.stableId)
     ?.let(::normalizeGatewayTlsFingerprintInput)
+
+/** Inventory shown on the storage settings page for the active gateway. */
+internal data class StorageCacheSummary(
+  val avatars: List<CachedImageInfo> = emptyList(),
+  val photos: List<CachedImageInfo> = emptyList(),
+)

@@ -58,9 +58,10 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
@@ -854,54 +855,6 @@ class ChatController internal constructor(
   private val _commands = MutableStateFlow<List<ChatCommandEntry>>(emptyList())
   val commands: StateFlow<List<ChatCommandEntry>> = _commands.asStateFlow()
 
-  suspend fun listBackgroundTasks(agentId: String): List<BackgroundTask> {
-    val lease = captureRequestLease(cacheScope()) ?: throw GatewayRequestNotEnqueued("not connected")
-
-    suspend fun request(
-      statuses: List<String>?,
-      limit: Int,
-    ): List<BackgroundTask> {
-      val params =
-        buildJsonObject {
-          put("agentId", JsonPrimitive(agentId))
-          put("limit", JsonPrimitive(limit))
-          statuses?.let { values -> put("status", JsonArray(values.map(::JsonPrimitive))) }
-        }
-      if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-      val response =
-        lease.request("tasks.list", params.toString()) { enqueue ->
-          if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-          enqueue()
-        }
-      if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-      return parseBackgroundTasks(json, response)
-    }
-
-    val active = request(listOf("queued", "running"), limit = 100)
-    val recent = request(listOf("completed", "failed", "cancelled", "timed_out"), limit = 50)
-    val tasks = mergeBackgroundTasks(active, recent)
-    if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-    return tasks
-  }
-
-  suspend fun getBackgroundTask(taskId: String): BackgroundTask {
-    val lease = captureRequestLease(cacheScope()) ?: throw GatewayRequestNotEnqueued("not connected")
-    val params = buildJsonObject { put("taskId", JsonPrimitive(taskId)) }
-    if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-    val response =
-      lease.request("tasks.get", params.toString()) { enqueue ->
-        if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-        enqueue()
-      }
-    if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-    val root = json.parseToJsonElement(response).jsonObject
-    val task =
-      root["task"]?.let(::parseBackgroundTask)
-        ?: error("Gateway returned no background task")
-    if (!lease.isCurrent()) throw GatewayRequestNotEnqueued("background task connection changed")
-    return task
-  }
-
   private data class LiveRunTelemetryState(
     val highestSequence: Long,
     val outputTokens: Long? = null,
@@ -1551,90 +1504,114 @@ class ChatController internal constructor(
     }
   }
 
-  /** Renames a session group everywhere: the gateway rewrites every member's category. */
+  /**
+   * Renames a group for the active agent only. The Gateway group catalog is shared
+   * by every agent and its mutations sweep all agent stores, so members move here
+   * through `sessions.patch` and other agents keep their own categories.
+   */
   suspend fun renameSessionGroup(
     from: String,
     to: String,
-  ) {
-    val fromName = from.trim().takeIf { it.isNotEmpty() } ?: return
-    val toName = to.trim().takeIf { it.isNotEmpty() } ?: return
-    if (fromName == toName) return
-    mutateSessionGroups(method = "sessions.groups.rename", name = fromName, to = toName)
+  ): Boolean {
+    val fromName = from.trim().takeIf { it.isNotEmpty() } ?: return false
+    val toName = to.trim().takeIf { it.isNotEmpty() } ?: return false
+    if (fromName == toName) return true
+    return moveAgentGroupMembers(from = fromName, to = toName)
   }
 
-  /** Deletes a session group: member sessions are kept and move back to Ungrouped. */
-  suspend fun dissolveSessionGroup(group: String) {
-    val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return
-    mutateSessionGroups(method = "sessions.groups.delete", name = groupName, to = null)
+  /** Dissolves a group for the active agent only: its members return to Ungrouped. */
+  suspend fun dissolveSessionGroup(group: String): Boolean {
+    val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return false
+    return moveAgentGroupMembers(from = groupName, to = null)
   }
 
-  /**
-   * Registers a group that has no members yet. `put` replaces the whole table, so
-   * the current names are read first — same order the Control UI uses.
-   */
-  suspend fun registerSessionGroup(group: String) {
-    val groupName = group.trim().takeIf { it.isNotEmpty() } ?: return
-    try {
-      val existing = loadSessionGroups()
-      if (existing.any { it.equals(groupName, ignoreCase = true) }) return
-      val params =
-        buildJsonObject {
-          put(
-            "names",
-            buildJsonArray {
-              existing.forEach { add(JsonPrimitive(it)) }
-              add(JsonPrimitive(groupName))
-            },
-          )
-        }
-      requestGateway("sessions.groups.put", params.toString())
-    } catch (err: CancellationException) {
-      throw err
-    } catch (err: Throwable) {
-      updateErrorText(err.message)
-    }
-  }
-
-  private suspend fun mutateSessionGroups(
-    method: String,
-    name: String,
+  private suspend fun moveAgentGroupMembers(
+    from: String,
     to: String?,
-  ) {
-    try {
-      val params =
-        buildJsonObject {
-          put("name", JsonPrimitive(name))
-          to?.let { put("to", JsonPrimitive(it)) }
+  ): Boolean {
+    val agentId = resolveAgentIdForSessionKey(_sessionKey.value)
+    if (agentId == null) {
+      updateErrorText("No agent is selected, so its groups cannot change.")
+      return false
+    }
+    return try {
+      val members = listAgentSessions(agentId).filter { it.category?.trim() == from }
+      var failures = 0
+      for (member in members) {
+        val params =
+          buildJsonObject {
+            put("key", JsonPrimitive(member.key))
+            put("agentId", JsonPrimitive(agentId))
+            if (to == null) {
+              put("category", JsonNull)
+            } else {
+              put("category", JsonPrimitive(to))
+            }
+          }
+        try {
+          requestGateway("sessions.patch", params.toString())
+        } catch (err: CancellationException) {
+          throw err
+        } catch (_: Throwable) {
+          failures += 1
         }
-      requestGateway(method, params.toString())
+      }
       fetchSessionsForCurrentWindow()
+      if (failures > 0) {
+        updateErrorText("Moved ${members.size - failures} of ${members.size} threads out of \"$from\"; the rest kept it.")
+        return false
+      }
+      true
     } catch (err: CancellationException) {
       throw err
     } catch (err: Throwable) {
       updateErrorText(err.message)
+      false
     }
   }
 
-  /** Names known to the gateway, including groups that hold no sessions. */
-  /** Reads the Gateway group catalog, the same source the sidebar and Control UI use. */
-  suspend fun loadSessionGroups(): List<String> {
-    val result = requestGateway("sessions.groups.list", "{}")
-    val groups =
-      runCatching {
-        Json
-          .parseToJsonElement(result)
-          .jsonObject["groups"]
-          ?.jsonArray
-          .orEmpty()
-          .mapNotNull { element ->
-            element.jsonObject["name"]
-              ?.jsonPrimitive
-              ?.contentOrNull
-              ?.trim()
-              ?.takeIf(String::isNotEmpty)
+  /** Every session this agent owns, active and archived, for group membership sweeps. */
+  private suspend fun listAgentSessions(agentId: String): List<ChatSessionEntry> {
+    val collected = mutableListOf<ChatSessionEntry>()
+    val seen = mutableSetOf<String>()
+    for (archived in listOf(false, true)) {
+      var offset = 0
+      while (true) {
+        val params =
+          buildJsonObject {
+            put("includeGlobal", JsonPrimitive(true))
+            put("includeUnknown", JsonPrimitive(false))
+            put("agentId", JsonPrimitive(agentId))
+            put("limit", JsonPrimitive(SESSION_LIST_FETCH_LIMIT))
+            put("offset", JsonPrimitive(offset))
+            if (archived) put("archived", JsonPrimitive(true))
           }
-      }.getOrDefault(emptyList())
-    return groups
+        val root =
+          json
+            .parseToJsonElement(requestGateway("sessions.list", params.toString()))
+            .asObjectOrNull() ?: break
+        val page =
+          root["sessions"]
+            .asArrayOrNull()
+            ?.mapNotNull { parseSessionEntry(it.asObjectOrNull()) }
+            .orEmpty()
+        // A gateway that ignores `offset` repeats the first page; stop instead of looping.
+        val fresh = page.filter { seen.add(it.key) }
+        collected += fresh
+        if (fresh.isEmpty()) break
+        val hasMore = root["hasMore"].asBooleanOrNull()
+        val totalCount = root["totalCount"].asLongOrNull()
+        val complete =
+          when {
+            hasMore != null -> !hasMore
+            totalCount != null -> offset + page.size >= totalCount
+            else -> page.size < SESSION_LIST_FETCH_LIMIT
+          }
+        if (complete) break
+        offset += page.size
+      }
+    }
+    return collected
   }
 
   internal suspend fun deleteSession(
@@ -4035,6 +4012,12 @@ class ChatController internal constructor(
       sessionKey = _sessionKey.value,
       mainSessionKey = appliedMainSessionKey,
     )
+
+  internal fun currentChatComposerOwner(): ChatComposerOwner? = currentChatComposerRoutingOwner()
+
+  /** True when [expected] is the chat the composer currently routes to. */
+  internal fun isCurrentChatComposerOwner(expected: ChatComposerOwner): Boolean =
+    currentChatComposerRoutingOwner() == expected
 
   private fun currentSelectedSession(): ChatSessionEntry? = _sessions.value.firstOrNull { it.key == _sessionKey.value }
 
@@ -7554,9 +7537,28 @@ class ChatController internal constructor(
             }
 
             "result" -> {
+              // 2026.12 tool results carry the bounded display text in
+              // result.content; older Gateways send it as data.result. Keep it
+              // on the live row so a finished tool is readable before the
+              // transcript settles.
+              val resultText =
+                boundedToolText(
+                  toolResultText(data.get("result") ?: data.get("content")),
+                  CHAT_TOOL_RESULT_MAX_CHARS,
+                )
+              val failed = data.get("isError").asBooleanOrNull() == true
+              val meta = data.get("meta").asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
               pendingToolCallsById[toolCallId]?.takeIf { it.owner == owner }?.let { existing ->
                 pendingToolCallsById[toolCallId] =
-                  existing.copy(call = existing.call.copy(done = true))
+                  existing.copy(
+                    call =
+                      existing.call.copy(
+                        done = true,
+                        output = resultText ?: existing.call.output,
+                        isError = if (failed) true else existing.call.isError,
+                        label = meta ?: existing.call.label,
+                      ),
+                  )
               }
               publishPendingToolCalls()
             }
@@ -9491,7 +9493,14 @@ private fun toolResultText(element: JsonElement?): String? =
     }
 
     is JsonObject -> {
-      element["text"].asStringOrNull() ?: element["content"].asStringOrNull()
+      // Tool results wrap their text one level down in `content` (string or
+      // block array); exec results with no text content keep the bounded
+      // aggregate under details.
+      element["text"].asStringOrNull()
+        ?: toolResultText(element["content"] ?: element["result"])
+        ?: element["details"].asObjectOrNull()?.let { details ->
+          details["aggregated"].asStringOrNull() ?: details["output"].asStringOrNull()
+        }
     }
 
     else -> {
@@ -10589,4 +10598,10 @@ private fun ChatSessionEntry.providerQualifiedModelRef(): String? {
   val model = model?.trim()?.takeIf { it.isNotEmpty() } ?: return null
   val provider = modelProvider?.trim()?.takeIf { it.isNotEmpty() } ?: return model
   return if (model.startsWith("$provider/")) model else "$provider/$model"
+}
+
+private fun parseTaskTimestampMs(element: JsonElement): Long? {
+  val primitive = element.jsonPrimitive
+  primitive.doubleOrNull?.let { return it.toLong() }
+  return primitive.contentOrNull?.let { raw -> runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull() }
 }

@@ -1,5 +1,6 @@
 package ai.openclaw.app
 
+import ai.openclaw.app.chat.CachedImageInfo
 import ai.openclaw.app.chat.CachedImage
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatSessionEntry
@@ -2117,7 +2118,11 @@ class GatewayBootstrapAuthTest {
       image: CachedImage,
     ) = Unit
 
-    override suspend fun clearImages() = Unit
+    override suspend fun listImages(gatewayId: String): List<CachedImageInfo> = emptyList()
+
+  override suspend fun deleteProfileAvatarImages(gatewayId: String) = Unit
+
+  override suspend fun deleteTranscriptImages(gatewayId: String) = Unit
   }
 }
 

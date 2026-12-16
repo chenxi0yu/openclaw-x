@@ -60,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -98,6 +100,7 @@ import top.yukonga.miuix.kmp.icon.extended.Alarm as MiuixAlarm
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle as MiuixContactsCircle
+import top.yukonga.miuix.kmp.icon.extended.Lock as MiuixLock
 import top.yukonga.miuix.kmp.icon.extended.Messages as MiuixMessages
 import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
 import top.yukonga.miuix.kmp.icon.extended.Pin as MiuixPin
@@ -131,6 +134,7 @@ internal fun SidebarSearchField(
       Modifier
         .fillMaxWidth()
         .height(controlHeight)
+        .graphicsLayer { applyClawGlassCapsuleShadow(1f, shape, dark) }
         .clip(shape)
         .then(
           if (backdrop != null) {
@@ -197,6 +201,34 @@ internal fun SidebarSearchField(
       },
     )
   }
+}
+
+/**
+ * Frosted shadow shared by the sidebar's glass capsules and buttons: the same
+ * elevation and colour pair as the chat header capsule, with a caller-supplied
+ * alpha so a top-bar pill's shadow fades alongside its scroll-driven glass.
+ */
+internal fun GraphicsLayerScope.applyClawGlassCapsuleShadow(
+  alpha: Float,
+  shape: Shape,
+  dark: Boolean,
+) {
+  this.alpha = alpha
+  this.shape = shape
+  clip = false
+  shadowElevation = 8.dp.toPx()
+  ambientShadowColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.16f)
+  spotShadowColor = Color.Black.copy(alpha = if (dark) 0.58f else 0.30f)
+}
+
+/** Hairline separating the pages block and each thread group; spans the row pill width, not the panel. */
+@Composable
+internal fun SidebarSectionDivider(palette: SidebarPalette) {
+  HorizontalDivider(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    thickness = 1.dp,
+    color = palette.hairline,
+  )
 }
 
 @Composable
@@ -361,6 +393,11 @@ internal fun SidebarNavigationRow(
   destination: SidebarDestination,
   rowHost: SidebarRowHost,
   pinned: Boolean? = null,
+  // Navigation anchors (Settings, Home) show a lock instead of a pin: they can
+  // be reordered but never hidden.
+  locked: Boolean = false,
+  // Home replaces the main session's list row, so its attention travels here.
+  activity: SidebarSessionActivity? = null,
   palette: SidebarPalette,
   // The list paints the traveling selection card, so a row only ever draws its own drag lift.
   modifier: Modifier = Modifier,
@@ -452,7 +489,17 @@ internal fun SidebarNavigationRow(
         modifier = Modifier.weight(1f),
         maxLines = 1,
       )
-      if (pinned == true) {
+      activity?.let {
+        SidebarSessionActivityIndicator(activity = it, palette = palette)
+      }
+      if (locked) {
+        Icon(
+          imageVector = MiuixIcons.Medium.MiuixLock,
+          contentDescription = nativeString("Pinned"),
+          tint = palette.muted,
+          modifier = Modifier.size(16.dp),
+        )
+      } else if (pinned == true) {
         Icon(
           imageVector = MiuixIcons.Medium.MiuixOk,
           contentDescription = nativeString("Pinned"),

@@ -29,7 +29,6 @@ import ai.openclaw.app.ui.design.clawPagePush
 import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.rememberClawMorphMenuState
 import ai.openclaw.app.ui.design.rememberClawMorphTrigger
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -388,19 +387,6 @@ private fun AppearanceOverviewScreen(
               checked = hapticsEnabled,
               onCheckedChange = viewModel::setHapticsEnabled,
               reserveIconSpace = false,
-            )
-          }
-
-          MiuixGroupLabel(text = "存储", modifier = Modifier.padding(top = 18.dp))
-          MiuixGroup {
-            MiuixValueRow(
-              title = "图片缓存",
-              value = "清理缓存",
-              reserveIconSpace = false,
-              onClick = {
-                viewModel.clearChatImageCache()
-                Toast.makeText(context, "已清理图片缓存", Toast.LENGTH_SHORT).show()
-              },
             )
           }
 

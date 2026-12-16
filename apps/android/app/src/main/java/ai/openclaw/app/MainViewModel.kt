@@ -1,6 +1,5 @@
 package ai.openclaw.app
 
-import ai.openclaw.app.chat.BackgroundTask
 import ai.openclaw.app.chat.ChatActiveRunPresentation
 import ai.openclaw.app.chat.ChatCommandEntry
 import ai.openclaw.app.chat.ChatComposerOwner
@@ -74,6 +73,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -550,8 +551,6 @@ class MainViewModel private constructor(
   val modelAuthProviders: StateFlow<List<GatewayModelProviderSummary>> = runtimeState(initial = emptyList()) { it.modelAuthProviders }
   val modelFavorites: StateFlow<List<String>> = prefs.modelFavorites
   val modelRecents: StateFlow<List<String>> = prefs.modelRecents
-  val sessionCustomGroups: StateFlow<List<String>> = prefs.sessionCustomGroups
-  val categoryIcons: StateFlow<Map<String, String>> = prefs.categoryIcons
   val inboxNotifications: StateFlow<List<InboxNotification>> = prefs.inboxNotifications
 
   fun markChatInboxRead() {
@@ -783,6 +782,54 @@ class MainViewModel private constructor(
   val chatQuestions: StateFlow<List<ChatQuestionPrompt>> = runtimeState(initial = emptyList()) { it.chatQuestions }
   val chatProgressCard: StateFlow<ChatProgressCard?> = runtimeState(initial = null) { it.chatProgressCard }
   val chatSessions: StateFlow<List<ChatSessionEntry>> = runtimeState(initial = emptyList()) { it.chatSessions }
+
+  /**
+   * Session groups are per agent: the Gateway catalog is shared by every agent, so
+   * remembered names, glyphs and the New chat default resolve through the active
+   * gateway plus the chat agent whose sessions the surfaces are showing.
+   */
+  private val sessionGroupScope: StateFlow<String?> =
+    combine(activeGatewayStableId, chatSessionOwnerAgentId, gatewayDefaultAgentId) { gateway, owner, default ->
+      val gatewayId = gateway?.trim()?.takeIf(String::isNotEmpty) ?: return@combine null
+      val agentId =
+        owner?.trim()?.takeIf(String::isNotEmpty)
+          ?: default?.trim()?.takeIf(String::isNotEmpty)
+          ?: return@combine null
+      "$gatewayId|${agentId.lowercase()}"
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+  val sessionCustomGroups: StateFlow<List<String>> =
+    combine(prefs.sessionCustomGroupsByScope, sessionGroupScope) { scoped, scope ->
+      scope?.let { scoped[it] }.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  val categoryIcons: StateFlow<Map<String, String>> =
+    combine(prefs.categoryIconsByScope, sessionGroupScope) { scoped, scope ->
+      scope?.let { scoped[it] }.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+  private val newChatCategory: StateFlow<String> =
+    combine(prefs.newChatCategoryByScope, sessionGroupScope) { scoped, scope ->
+      scope?.let { scoped[it] }.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+  /** Group headers the reader collapsed for the active agent; survives process death. */
+  val sidebarCollapsedGroups: StateFlow<List<String>> =
+    combine(prefs.sidebarCollapsedGroupsByScope, sessionGroupScope) { scoped, scope ->
+      scope?.let { scoped[it] }.orEmpty()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  fun setSidebarCollapsedGroups(groups: List<String>) {
+    val scope = sessionGroupScope.value ?: return
+    prefs.setSidebarCollapsedGroups(scope, groups)
+  }
+
+  init {
+    viewModelScope.launch {
+      // Groups used to be device-wide; the first agent that resolves a scope adopts them once.
+      prefs.adoptLegacySessionGroupScope(sessionGroupScope.filterNotNull().first())
+    }
+  }
   val chatLocalNewChatDraft: StateFlow<Boolean> = runtimeState(initial = false) { it.chatLocalNewChatDraft }
   val chatNewChatPlacement: StateFlow<ChatPlacementSelection> =
     runtimeState(initial = ChatPlacementSelection()) { it.chatNewChatPlacement }
@@ -894,9 +941,21 @@ class MainViewModel private constructor(
     clearChatComposerOwners { it.gatewayStableId == gateway }
   }
 
-  fun clearChatImageCache() {
-    viewModelScope.launch { runtimeRef.value?.clearChatImageCache() }
+  internal suspend fun loadStorageCacheSummary(): StorageCacheSummary =
+    runtimeRef.value?.loadStorageCacheSummary() ?: StorageCacheSummary()
+
+  /** Deletes the avatar image cache for the active gateway. */
+  internal suspend fun deleteAvatarImageCache() {
+    runtimeRef.value?.deleteAvatarImageCache()
   }
+
+  /** Deletes the message photo cache for the active gateway. */
+  internal suspend fun deletePhotoImageCache() {
+    runtimeRef.value?.deletePhotoImageCache()
+  }
+
+  internal suspend fun loadStorageImageBytes(source: String): ByteArray? =
+    runtimeRef.value?.loadStorageImageBytes(source)
 
   internal suspend fun clearChatComposerSession(
     gatewayStableId: String,
@@ -1078,6 +1137,10 @@ class MainViewModel private constructor(
 
   fun setVoiceScreenActive(active: Boolean) {
     ensureRuntime().setVoiceScreenActive(active)
+  }
+
+  fun setConversationScreenVisible(visible: Boolean) {
+    ensureRuntime().setConversationScreenVisible(visible)
   }
 
   /** Routes assistant intents into chat, either as a draft or queued auto-send prompt. */
@@ -1873,32 +1936,36 @@ class MainViewModel private constructor(
   }
 
   /**
-   * Remembers a custom session group locally so it renders as an empty section,
-   * and registers it on the gateway so the group survives a reinstall and shows
-   * up in the Control UI before any thread joins it.
+   * Remembers a group for the active agent so it renders as an empty section until
+   * a thread joins it. The shared Gateway catalog stays untouched: registering
+   * there would put this agent's group into every other agent's view.
    */
   fun addChatSessionGroup(name: String) {
     val trimmed = name.trim()
+    val scope = sessionGroupScope.value ?: return
     if (trimmed.isEmpty()) return
-    prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value + trimmed)
-    runtimeRef.value?.let { runtime -> viewModelScope.launch { runtime.registerChatSessionGroup(trimmed) } }
+    prefs.setSessionCustomGroups(scope, sessionCustomGroups.value + trimmed)
   }
 
   suspend fun renameChatSessionGroup(
     from: String,
     to: String,
   ) {
-    val stored = prefs.sessionCustomGroups.value
+    val scope = sessionGroupScope.value ?: return
+    // A partial member move leaves both names in use, so the remembered list only
+    // follows once every member of this agent actually moved.
+    if (!ensureRuntime().renameChatSessionGroup(from = from, to = to)) return
+    val stored = sessionCustomGroups.value
     // Web semantics: replace a stored name in place, otherwise remember the new name.
-    prefs.setSessionCustomGroups(if (from in stored) stored.map { if (it == from) to else it } else stored + to)
-    prefs.renameCategoryIcon(from = from, to = to)
-    ensureRuntime().renameChatSessionGroup(from = from, to = to)
+    prefs.setSessionCustomGroups(scope, if (from in stored) stored.map { if (it == from) to else it } else stored + to)
+    prefs.renameCategoryIcon(scope = scope, from = from, to = to)
   }
 
   suspend fun deleteChatSessionGroup(group: String) {
-    prefs.setSessionCustomGroups(prefs.sessionCustomGroups.value.filterNot { it == group })
-    prefs.removeCategoryIcon(group)
-    ensureRuntime().dissolveChatSessionGroup(group)
+    val scope = sessionGroupScope.value ?: return
+    if (!ensureRuntime().dissolveChatSessionGroup(group)) return
+    prefs.setSessionCustomGroups(scope, sessionCustomGroups.value.filterNot { it == group })
+    prefs.removeCategoryIcon(scope = scope, category = group)
   }
 
   /** Device-local category glyph; never part of the Gateway group catalog. */
@@ -1906,7 +1973,8 @@ class MainViewModel private constructor(
     category: String,
     iconKey: String?,
   ) {
-    prefs.setCategoryIcon(category, iconKey)
+    val scope = sessionGroupScope.value ?: return
+    prefs.setCategoryIcon(scope, category, iconKey)
   }
 
   suspend fun forkChatSession(
@@ -2211,12 +2279,12 @@ class MainViewModel private constructor(
   }
 
   fun seedChatNewPlacement(workspace: String?) {
-    runtimeRef.value?.seedChatNewPlacement(workspace, prefs.newChatCategory.value)
+    runtimeRef.value?.seedChatNewPlacement(workspace, newChatCategory.value)
   }
 
   fun updateChatNewPlacement(selection: ChatPlacementSelection) {
     // The category pill is a remembered preference: the next New chat starts with it.
-    prefs.setNewChatCategory(selection.category)
+    sessionGroupScope.value?.let { prefs.setNewChatCategory(it, selection.category) }
     runtimeRef.value?.updateChatNewPlacement(selection)
   }
 
@@ -2235,10 +2303,10 @@ class MainViewModel private constructor(
   suspend fun cloneChatPlacementProject(gitUrl: String): ChatPlacementProject =
     ensureRuntime().cloneChatPlacementProject(gitUrl)
 
-  /** Gateway group catalog merged with locally remembered names for the category sheet. */
+  /** This agent's own categories plus its remembered empty groups, for the category sheet. */
   suspend fun loadChatSessionGroups(): List<String> {
-    val gatewayGroups = runCatching { ensureRuntime().loadChatSessionGroups() }.getOrDefault(emptyList())
-    return mergePlacementCategories(gatewayGroups, prefs.sessionCustomGroups.value)
+    val inUse = chatSessions.value.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }
+    return mergePlacementCategories(inUse, sessionCustomGroups.value)
   }
 
   fun refreshChatCommands() {
@@ -2268,10 +2336,6 @@ class MainViewModel private constructor(
   fun skipChatQuestion(prompt: ChatQuestionPrompt) {
     ensureRuntime().skipChatQuestion(prompt)
   }
-
-  suspend fun listBackgroundTasks(agentId: String): List<BackgroundTask> = ensureRuntime().listBackgroundTasks(agentId)
-
-  suspend fun getBackgroundTask(taskId: String): BackgroundTask = ensureRuntime().getBackgroundTask(taskId)
 
   internal suspend fun sendChatForOwnerAwaitAcceptance(
     owner: ChatComposerOwner,

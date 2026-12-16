@@ -123,8 +123,22 @@ interface ChatTranscriptCache {
     image: CachedImage,
   )
 
-  suspend fun clearImages()
+  /** Inventory for the storage page; avatar rows are recognised by their source. */
+  suspend fun listImages(gatewayId: String): List<CachedImageInfo>
+
+  /** Deletes only the profile-avatar rows (`profile-avatar:` sources). */
+  suspend fun deleteProfileAvatarImages(gatewayId: String)
+
+  /** Deletes every non-avatar image row (the message photo cache). */
+  suspend fun deleteTranscriptImages(gatewayId: String)
 }
+
+/** One cached image as listed on the storage page; bytes stay in Room. */
+data class CachedImageInfo(
+  val source: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+)
 
 @Entity(tableName = "cached_images", primaryKeys = ["gatewayId", "source"])
 internal data class CachedImageEntity(
@@ -142,6 +156,9 @@ internal data class CachedSessionEntity(
   val sessionKey: String,
   val displayName: String?,
   val color: String?,
+  // Grouping must survive a cold open: without it the cached list paints every row under
+  // Ungrouped until the live sessions.list lands.
+  val category: String?,
   val updatedAtMs: Long?,
   val status: String?,
   val startedAt: Long?,
@@ -300,12 +317,37 @@ internal interface ChatCacheDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertImage(row: CachedImageEntity)
 
-  @Query("DELETE FROM cached_images")
-  suspend fun deleteImages()
+  @Query(
+    "SELECT source, mimeType, length(bytes) AS sizeBytes FROM cached_images " +
+      "WHERE gatewayId = :gatewayId ORDER BY accessedAtMs DESC",
+  )
+  suspend fun imageRows(gatewayId: String): List<CachedImageRow>
+
+  // 'profile-avatar:' mirrors PROFILE_AVATAR_CACHE_SOURCE_PREFIX in
+  // GatewayProfileApi; 'remote-avatar:' mirrors REMOTE_AVATAR_CACHE_SOURCE_PREFIX
+  // in ui/image/SafeRemoteImage.kt. Together they form the avatar cache group.
+  @Query(
+    "DELETE FROM cached_images WHERE gatewayId = :gatewayId " +
+      "AND (source LIKE 'profile-avatar:%' OR source LIKE 'remote-avatar:%')",
+  )
+  suspend fun deleteProfileAvatarImages(gatewayId: String)
+
+  @Query(
+    "DELETE FROM cached_images WHERE gatewayId = :gatewayId " +
+      "AND source NOT LIKE 'profile-avatar:%' AND source NOT LIKE 'remote-avatar:%'",
+  )
+  suspend fun deleteTranscriptImages(gatewayId: String)
 
   @Query("DELETE FROM cached_images WHERE gatewayId = :gatewayId")
   suspend fun deleteImagesForGateway(gatewayId: String)
 }
+
+/** Projection of one cached image row without materializing its bytes. */
+internal data class CachedImageRow(
+  val source: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+)
 
 /**
  * Room-backed [ChatTranscriptCache]. Callers bind every operation to the gateway scope captured
@@ -350,6 +392,7 @@ class RoomChatTranscriptCache internal constructor(
         ownerAgentId = agent,
         displayName = row.displayName,
         color = row.color,
+        category = row.category,
         status = row.status,
         startedAt = row.startedAt,
         endedAt = row.endedAt,
@@ -557,10 +600,18 @@ class RoomChatTranscriptCache internal constructor(
       // Persist the accepted history row with its transcript, including cleared usage.
       // Otherwise a failed list refresh resurrects the previous run on offline reopen.
       val session = sessionInfo?.copy(key = key) ?: ChatSessionEntry(key = key, updatedAtMs = null)
+      val replacement =
+        session.toCachedSession(gateway, agent, rowOrder = currentSession?.rowOrder ?: dao.nextSessionRowOrder(gateway, agent))
       dao.insertSessions(
         listOf(
           if (sessionInfo != null || currentSession == null) {
-            session.toCachedSession(gateway, agent, rowOrder = currentSession?.rowOrder ?: dao.nextSessionRowOrder(gateway, agent))
+            // History projections do not own grouping; a restorable entry without a category
+            // keeps the list-derived group already cached for this session.
+            if (sessionInfo != null && sessionInfo.category == null) {
+              replacement.copy(category = currentSession?.category)
+            } else {
+              replacement
+            }
           } else {
             currentSession
           },
@@ -608,8 +659,21 @@ class RoomChatTranscriptCache internal constructor(
     )
   }
 
-  override suspend fun clearImages() {
-    database.dao().deleteImages()
+  override suspend fun listImages(gatewayId: String): List<CachedImageInfo> {
+    val gateway = scopedGatewayId(gatewayId) ?: return emptyList()
+    return database.dao().imageRows(gateway).map { row ->
+      CachedImageInfo(source = row.source, mimeType = row.mimeType, sizeBytes = row.sizeBytes)
+    }
+  }
+
+  override suspend fun deleteProfileAvatarImages(gatewayId: String) {
+    val gateway = scopedGatewayId(gatewayId) ?: return
+    database.dao().deleteProfileAvatarImages(gateway)
+  }
+
+  override suspend fun deleteTranscriptImages(gatewayId: String) {
+    val gateway = scopedGatewayId(gatewayId) ?: return
+    database.dao().deleteTranscriptImages(gateway)
   }
 
   override suspend fun deleteSession(
@@ -656,6 +720,7 @@ private fun ChatSessionEntry.toCachedSession(
     sessionKey = key,
     displayName = displayName,
     color = color,
+    category = category,
     updatedAtMs = updatedAtMs,
     status = status,
     startedAt = startedAt,

@@ -1,5 +1,6 @@
 package ai.openclaw.app.chat
 
+import ai.openclaw.app.chat.CachedImageInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -151,7 +152,11 @@ class ChatControllerTranscriptCacheTest {
       image: CachedImage,
     ) = Unit
 
-    override suspend fun clearImages() = Unit
+    override suspend fun listImages(gatewayId: String): List<CachedImageInfo> = emptyList()
+
+  override suspend fun deleteProfileAvatarImages(gatewayId: String) = Unit
+
+  override suspend fun deleteTranscriptImages(gatewayId: String) = Unit
   }
 
   private fun cachedMessage(

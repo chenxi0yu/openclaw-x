@@ -710,39 +710,97 @@ class ChatControllerCommandControlsTest {
     }
 
   @Test
-  fun renameSessionGroupUsesGatewayGroupMutation() =
+  fun renameSessionGroupMovesOnlyTheActiveAgentsMembers() =
     runTest {
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.groups.rename", """{"ok":true}""")
+          respond("sessions.list") { paramsJson ->
+            val archived = json.parseToJsonElement(paramsJson.orEmpty()).jsonObject["archived"]?.jsonPrimitive?.content == "true"
+            if (archived) {
+              """{"sessions":[{"key":"agent:main:archived","category":"Work"}]}"""
+            } else {
+              """{"sessions":[{"key":"agent:main:member","category":"Work"},{"key":"agent:main:other","category":"Home"}]}"""
+            }
+          }
+          respond("sessions.patch", "{}")
         }
 
-      controller.refreshSessions(limit = 100)
-      advanceUntilIdle()
-      requests.clear()
+      assertTrue(controller.renameSessionGroup(from = "Work", to = "Focus"))
 
-      controller.renameSessionGroup(from = "Work", to = "Focus")
-
-      val mutations = requests.filter { it.first == "sessions.groups.rename" }.map { it.second.orEmpty() }
-      assertEquals(1, mutations.size)
-      assertTrue(mutations.single().contains("\"name\":\"Work\""))
-      assertTrue(mutations.single().contains("\"to\":\"Focus\""))
+      // The shared Gateway catalog sweeps every agent, so it must stay untouched.
+      assertTrue(requests.none { it.first.startsWith("sessions.groups.") })
+      val patches = requests.filter { it.first == "sessions.patch" }.map { it.second.orEmpty() }
+      assertEquals(2, patches.size)
+      assertTrue(patches.all { it.contains("\"agentId\":\"main\"") })
+      assertTrue(patches.all { it.contains("\"category\":\"Focus\"") })
+      assertTrue(patches.any { it.contains("\"key\":\"agent:main:member\"") })
+      assertTrue(patches.any { it.contains("\"key\":\"agent:main:archived\"") })
+      assertTrue(patches.none { it.contains("agent:main:other") })
     }
 
   @Test
-  fun dissolveSessionGroupUsesGatewayGroupMutation() =
+  fun dissolveSessionGroupClearsOnlyTheActiveAgentsMembers() =
     runTest {
       val (controller, requests) =
         chatControllerTestSetup {
-          respond("sessions.groups.delete", """{"ok":true}""")
+          respond("sessions.list") { paramsJson ->
+            val archived = json.parseToJsonElement(paramsJson.orEmpty()).jsonObject["archived"]?.jsonPrimitive?.content == "true"
+            if (archived) {
+              """{"sessions":[]}"""
+            } else {
+              """{"sessions":[{"key":"agent:main:member","category":"Work"}]}"""
+            }
+          }
+          respond("sessions.patch", "{}")
         }
 
-      controller.dissolveSessionGroup("Work")
+      assertTrue(controller.dissolveSessionGroup("Work"))
 
-      val mutations = requests.filter { it.first == "sessions.groups.delete" }.map { it.second.orEmpty() }
-      assertEquals(1, mutations.size)
-      assertTrue(mutations.single().contains("\"name\":\"Work\""))
-      assertFalse(mutations.single().contains("\"to\""))
+      assertTrue(requests.none { it.first.startsWith("sessions.groups.") })
+      val patch = requests.single { it.first == "sessions.patch" }.second.orEmpty()
+      assertTrue(patch.contains("\"key\":\"agent:main:member\""))
+      assertTrue(patch.contains("\"category\":null"))
+    }
+
+  @Test
+  fun groupSweepPagesUntilEveryMemberMoved() =
+    runTest {
+      val (controller, requests) =
+        chatControllerTestSetup {
+          respond("sessions.list") { paramsJson ->
+            val params = json.parseToJsonElement(paramsJson.orEmpty()).jsonObject
+            if (params["archived"]?.jsonPrimitive?.content == "true") {
+              return@respond """{"sessions":[]}"""
+            }
+            when (params["offset"]?.jsonPrimitive?.content) {
+              "0" ->
+                """{"sessions":[{"key":"agent:main:first","category":"Work"}],"totalCount":2,"hasMore":true}"""
+              else -> """{"sessions":[{"key":"agent:main:second","category":"Work"}],"totalCount":2,"hasMore":false}"""
+            }
+          }
+          respond("sessions.patch", "{}")
+        }
+
+      assertTrue(controller.renameSessionGroup(from = "Work", to = "Focus"))
+
+      val patched = requests.filter { it.first == "sessions.patch" }.map { it.second.orEmpty() }
+      assertEquals(2, patched.size)
+      assertTrue(patched.any { it.contains("agent:main:first") })
+      assertTrue(patched.any { it.contains("agent:main:second") })
+    }
+
+  @Test
+  fun renamingAnEmptyGroupKeepsTheGatewayUntouched() =
+    runTest {
+      val (controller, requests) =
+        chatControllerTestSetup {
+          respond("sessions.list", """{"sessions":[]}""")
+        }
+
+      assertTrue(controller.renameSessionGroup(from = "Work", to = "Focus"))
+
+      assertTrue(requests.none { it.first == "sessions.patch" })
+      assertTrue(requests.none { it.first.startsWith("sessions.groups.") })
     }
 
   @Test

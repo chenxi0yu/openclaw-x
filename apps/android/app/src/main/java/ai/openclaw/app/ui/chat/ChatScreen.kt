@@ -229,6 +229,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -332,7 +333,6 @@ import top.yukonga.miuix.kmp.icon.extended.Edit as MiuixEdit
 import top.yukonga.miuix.kmp.icon.extended.Home as MiuixHome
 import top.yukonga.miuix.kmp.icon.extended.More as MiuixMore
 import top.yukonga.miuix.kmp.icon.extended.Refresh as MiuixRefresh
-import top.yukonga.miuix.kmp.icon.extended.Timer as MiuixTimer
 
 /** Returns a pending assistant prompt only when chat can accept it immediately. */
 internal fun resolvePendingAssistantAutoSend(
@@ -710,12 +710,6 @@ internal fun ChatScreen(
         viewModel.isCurrentChatComposerOwner(expected) && (canChangeThinking() || canChangeFastMode(expected))
       }
     }
-  val backgroundTasks =
-    remember(viewModel, pickerActivity, pickerView, lifecycleOwner) {
-      ChatModelPickerSessionOwner(pickerActivity, pickerView, lifecycleOwner.lifecycle) { expected ->
-        viewModel.isCurrentChatComposerOwner(expected)
-      }
-    }
   val branchPicker =
     remember(viewModel, pickerActivity, pickerView, lifecycleOwner) {
       ChatModelPickerSessionOwner(pickerActivity, pickerView, lifecycleOwner.lifecycle) { expected ->
@@ -736,21 +730,18 @@ internal fun ChatScreen(
   rememberWindowDisplayFeatureState { publication ->
     modelPicker.publishFeatures(publication)
     effortPicker.publishFeatures(publication)
-    backgroundTasks.publishFeatures(publication)
     branchPicker.publishFeatures(publication)
   }
   SideEffect {
     modelPicker.refreshTarget()
     effortPicker.refreshTarget()
-    backgroundTasks.refreshTarget()
     branchPicker.refreshTarget()
     branchOpening?.let { isCurrentBranchOpening(it) }
   }
-  DisposableEffect(modelPicker, effortPicker, backgroundTasks, branchPicker) {
+  DisposableEffect(modelPicker, effortPicker, branchPicker) {
     onDispose {
       modelPicker.dispose()
       effortPicker.dispose()
-      backgroundTasks.dispose()
       branchPicker.dispose()
     }
   }
@@ -1185,14 +1176,6 @@ internal fun ChatScreen(
       onClick = {
         detailsExpanded = false
         onOpenDashboard(sessionKey)
-      },
-    )
-    ClawGlassMenuItem(
-      label = nativeString("Background tasks"),
-      icon = MiuixIcons.Medium.MiuixTimer,
-      onClick = {
-        detailsExpanded = false
-        backgroundTasks.open(composerOwner, sessionKey)
       },
     )
     if (workspaceGit) {
@@ -1950,16 +1933,6 @@ internal fun ChatScreen(
             }
           }
         },
-      )
-    }
-  }
-  backgroundTasks.visible?.let { opening ->
-    key(opening) {
-      BackgroundTasksSheet(
-        viewModel = viewModel,
-        opening = opening,
-        admit = { backgroundTasks.admit(opening) },
-        onDismiss = { if (backgroundTasks.admit(opening)) backgroundTasks.retire(opening) },
       )
     }
   }
@@ -2876,11 +2849,34 @@ private fun ChatMessageList(
       val turnTopScope = rememberCoroutineScope()
       var turnTopArmed by remember(sessionKey) { mutableStateOf(false) }
       var turnTopSuppressed by remember(sessionKey) { mutableStateOf(false) }
+      // The pill is offered for dragging the page down through history (rows
+      // sliding down the screen), the direction in which a reader wants to go
+      // back to the top of the message. Pushing the page up toward newer content
+      // retires the offer instead.
+      LaunchedEffect(readerScroll.listState, sessionKey) {
+        var previousIndex = readerScroll.listState.firstVisibleItemIndex
+        var previousOffset = readerScroll.listState.firstVisibleItemScrollOffset
+        snapshotFlow {
+          Triple(
+            readerScroll.listState.isScrollInProgress,
+            readerScroll.listState.firstVisibleItemIndex,
+            readerScroll.listState.firstVisibleItemScrollOffset,
+          )
+        }.collect { (scrolling, index, offset) ->
+          val previous = previousIndex to previousOffset
+          previousIndex = index
+          previousOffset = offset
+          if (!scrolling || (index == previous.first && offset == previous.second)) return@collect
+          if (chatReaderMovedTowardOlder(previous.first, previous.second, index, offset)) {
+            // A jump we started ourselves must not bring the pill straight back.
+            if (!turnTopSuppressed) turnTopArmed = true
+          } else {
+            turnTopArmed = false
+          }
+        }
+      }
       LaunchedEffect(readerScroll.scrolling) {
-        if (readerScroll.scrolling) {
-          // A jump we started ourselves must not bring the pill straight back.
-          if (!turnTopSuppressed) turnTopArmed = true
-        } else if (turnTopArmed) {
+        if (!readerScroll.scrolling && turnTopArmed) {
           delay(CHAT_TURN_TOP_PILL_IDLE_MS)
           turnTopArmed = false
         }

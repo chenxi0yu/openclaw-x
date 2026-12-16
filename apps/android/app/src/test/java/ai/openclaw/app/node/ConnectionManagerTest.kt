@@ -174,6 +174,7 @@ class ConnectionManagerTest {
       listOf(
         ConnectionManager.AGENT_KIND_CLIENT_CAPABILITY,
         ConnectionManager.INLINE_WIDGETS_CLIENT_CAPABILITY,
+        ConnectionManager.TOOL_EVENTS_CLIENT_CAPABILITY,
         ConnectionManager.USAGE_REFRESHING_CLIENT_CAPABILITY,
       ),
       options.caps,
@@ -187,6 +188,7 @@ class ConnectionManagerTest {
     assertEquals(
       listOf(
         ConnectionManager.AGENT_KIND_CLIENT_CAPABILITY,
+        ConnectionManager.TOOL_EVENTS_CLIENT_CAPABILITY,
         ConnectionManager.USAGE_REFRESHING_CLIENT_CAPABILITY,
       ),
       options.caps,

@@ -672,6 +672,54 @@ class RoomChatTranscriptCacheTest {
     }
 
   @Test
+  fun sessionCacheKeepsGroupingForColdOpen() =
+    runTest {
+      saveSessions(
+        sessions =
+          listOf(
+            ChatSessionEntry(key = "agent:main:grouped", updatedAtMs = 2L, category = "Work"),
+            ChatSessionEntry(key = "agent:main:loose", updatedAtMs = 1L),
+          ),
+      )
+
+      val loaded = loadSessions().associateBy { it.key }
+      assertEquals("Work", loaded.getValue("agent:main:grouped").category)
+      assertEquals(null, loaded.getValue("agent:main:loose").category)
+
+      // A live list that clears the group must clear the cached one too.
+      saveSessions(listOf(loaded.getValue("agent:main:grouped").copy(category = null)))
+      assertEquals(null, loadSessions().single().category)
+    }
+
+  @Test
+  fun coldOpenRestoresCachedGroupingBeforeAnyLiveList() =
+    runTest {
+      saveSessions(
+        listOf(
+          ChatSessionEntry(key = "main", updatedAtMs = 1L, category = "Work"),
+          ChatSessionEntry(key = "other", updatedAtMs = 2L, category = "Home"),
+        ),
+      )
+      // The cached list paints first; the live list is unreachable, so any grouping shown
+      // here can only come from the cache.
+      val offline =
+        createChatController(transcriptCache = store, cacheScope = { ChatCacheScope("gateway-a", 2) }) { method, _ ->
+          when (method) {
+            "chat.history" -> """{"sessionId":"session-1","messages":[]}"""
+            "sessions.list" -> error("offline")
+            else -> emptyChatGatewayResponse(method)
+          }
+        }
+      offline.load("main")
+      advanceUntilIdle()
+
+      assertEquals(
+        mapOf("main" to "Work", "other" to "Home"),
+        offline.sessions.value.associate { it.key to it.category },
+      )
+    }
+
+  @Test
   fun sessionCacheDoesNotPersistDurableSessionIdentity() =
     runTest {
       saveSessions(

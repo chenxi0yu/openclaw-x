@@ -78,13 +78,21 @@ internal interface ClientStateControlDao {
 /** Disposable gateway-derived projections. Schema mismatches and corruption rebuild this file. */
 @Database(
   entities = [CachedSessionEntity::class, CachedMessageEntity::class, CachedGatewayOwnerEntity::class, CachedImageEntity::class],
-  version = 4,
+  version = 5,
   exportSchema = true,
 )
 internal abstract class GatewayCacheDatabase : RoomDatabase() {
   abstract fun dao(): ChatCacheDao
 
   companion object {
+    /** v5 caches each row's group so a cold open paints the sidebar grouped before the live list. */
+    internal val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+          connection.execSQL("ALTER TABLE cached_sessions ADD COLUMN category TEXT")
+        }
+      }
+
     suspend fun open(
       context: Context,
       name: String = GATEWAY_CACHE_DB_NAME,
@@ -94,6 +102,7 @@ internal abstract class GatewayCacheDatabase : RoomDatabase() {
       fun build(): GatewayCacheDatabase =
         Room
           .databaseBuilder(appContext, GatewayCacheDatabase::class.java, name)
+          .addMigrations(MIGRATION_4_5)
           // Cache rows are gateway-owned projections. A missing migration means rebuild, and
           // dropAllTables also removes obsolete cache tables left by older formats.
           .fallbackToDestructiveMigration(true)
@@ -640,7 +649,13 @@ private class DeferredChatTranscriptCache(
     image: CachedImage,
   ) = ready().transcriptCache.saveImage(gatewayId, source, image)
 
-  override suspend fun clearImages() = ready().transcriptCache.clearImages()
+  override suspend fun listImages(gatewayId: String) = ready().transcriptCache.listImages(gatewayId)
+
+  override suspend fun deleteProfileAvatarImages(gatewayId: String) =
+    ready().transcriptCache.deleteProfileAvatarImages(gatewayId)
+
+  override suspend fun deleteTranscriptImages(gatewayId: String) =
+    ready().transcriptCache.deleteTranscriptImages(gatewayId)
 }
 
 private class DeferredChatCommandOutbox(

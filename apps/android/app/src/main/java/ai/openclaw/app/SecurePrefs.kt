@@ -70,6 +70,9 @@ internal data class CachedAgentCatalog(
 internal val defaultSidebarPageOrder = listOf("settings", "work", "home", "skills", "threads")
 internal val defaultSidebarVisiblePages = defaultSidebarPageOrder
 
+/** Navigation anchors the sidebar refuses to hide; only ordering is user-owned. */
+internal val alwaysVisibleSidebarPages = setOf("settings", "home")
+
 internal fun sanitizeSidebarPageOrder(pageIds: List<String>): List<String> {
   val knownIds = defaultSidebarPageOrder.toSet()
   val supplied =
@@ -79,10 +82,12 @@ internal fun sanitizeSidebarPageOrder(pageIds: List<String>): List<String> {
 
 internal fun sanitizeSidebarVisiblePages(pageIds: List<String>): List<String> {
   val knownIds = defaultSidebarPageOrder.toSet()
-  val supplied = pageIds.map(String::trim).filter { it in knownIds }.distinct()
-  // The sidebar UI refuses to unpin its final page. An empty persisted set can
-  // therefore only come from corrupt or external state and recovers to defaults.
-  return supplied.ifEmpty { defaultSidebarVisiblePages }
+  val supplied = pageIds.map(String::trim).filter { it in knownIds }.toSet()
+  // An empty persisted set can only come from corrupt or external state and
+  // recovers to defaults. Settings and Home are navigation anchors: a persisted
+  // set that dropped them (old build, corruption) gets them back here.
+  if (supplied.isEmpty()) return defaultSidebarVisiblePages
+  return defaultSidebarPageOrder.filter { it in supplied || it in alwaysVisibleSidebarPages }
 }
 
 /**
@@ -144,6 +149,9 @@ class SecurePrefs(
     private const val sessionCustomGroupsKey = "sessions.customGroups"
     private const val sessionNewChatCategoryKey = "sessions.newChatCategory"
     private const val sessionCategoryIconsKey = "sessions.categoryIcons"
+    private const val sessionCustomGroupsByScopeKey = "sessions.customGroupsByScope"
+    private const val sessionNewChatCategoryByScopeKey = "sessions.newChatCategoryByScope"
+    private const val sessionCategoryIconsByScopeKey = "sessions.categoryIconsByScope"
     private const val inboxNotificationsKey = "inbox.notifications"
     private const val inboxDismissedIdsKey = "inbox.dismissedIds"
     private const val sessionPinnedKeysPrefix = "sessions.pinned."
@@ -152,6 +160,7 @@ class SecurePrefs(
     private const val cachedAgentAvatarMaxChars = 2 * 1024 * 1024
     private const val sidebarPageOrderKey = "sidebar.pageOrder"
     private const val sidebarVisiblePagesKey = "sidebar.visiblePages"
+    private const val sidebarCollapsedGroupsByScopeKey = "sidebar.collapsedGroupsByScope"
 
     // App update settings: which release mirror to query and whether to check on
     // launch. The mirror owns its repository, so there is no user-editable URL.
@@ -465,64 +474,127 @@ class SecurePrefs(
   private val _modelRecents = MutableStateFlow(loadChatModelRefs(chatModelRecentsKey))
   val modelRecents: StateFlow<List<String>> = _modelRecents
 
-  // Custom session group names the user created locally; assigned groups also
-  // persist server-side via the session category field (mirrors web localStorage).
-  private val _sessionCustomGroups = MutableStateFlow(loadChatModelRefs(sessionCustomGroupsKey))
-  val sessionCustomGroups: StateFlow<List<String>> = _sessionCustomGroups
+  // Session groups belong to one agent on one gateway. The Gateway catalog is
+  // shared by every agent, so names, glyphs and the New chat default are kept per
+  // scope here and another agent's groups never reach this agent's sections,
+  // pickers or drafts. Membership itself still lives on each session's category.
+  private val _sessionCustomGroupsByScope = MutableStateFlow(loadScopedGroupNames())
+  val sessionCustomGroupsByScope: StateFlow<Map<String, List<String>>> = _sessionCustomGroupsByScope
 
-  // Last category picked on the New chat page; the next new chat starts with it.
-  private val _newChatCategory = MutableStateFlow(plainPrefs.getString(sessionNewChatCategoryKey, "").orEmpty())
-  val newChatCategory: StateFlow<String> = _newChatCategory
+  private val _newChatCategoryByScope = MutableStateFlow(loadScopedNewChatCategories())
+  val newChatCategoryByScope: StateFlow<Map<String, String>> = _newChatCategoryByScope
 
-  fun setNewChatCategory(value: String) {
+  private val _categoryIconsByScope = MutableStateFlow(loadScopedCategoryIcons())
+  val categoryIconsByScope: StateFlow<Map<String, Map<String, String>>> = _categoryIconsByScope
+
+  fun setSessionCustomGroups(
+    scope: String,
+    groups: List<String>,
+  ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
+    val sanitized = groups.map(String::trim).filter { it.isNotEmpty() }.distinct()
+    val current = _sessionCustomGroupsByScope.value
+    val next = if (sanitized.isEmpty()) current - key else current + (key to sanitized)
+    if (next == current) return
+    persistScopedGroupNames(next)
+    _sessionCustomGroupsByScope.value = next
+  }
+
+  /** Last category picked on the New chat page, remembered for this agent only. */
+  fun setNewChatCategory(
+    scope: String,
+    value: String,
+  ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
     val trimmed = value.trim()
-    if (trimmed == _newChatCategory.value) return
-    plainPrefs.edit { putString(sessionNewChatCategoryKey, trimmed) }
-    _newChatCategory.value = trimmed
+    val current = _newChatCategoryByScope.value
+    val next = if (trimmed.isEmpty()) current - key else current + (key to trimmed)
+    if (next == current) return
+    persistScopedNewChatCategories(next)
+    _newChatCategoryByScope.value = next
   }
 
   // Category glyphs are presentation-only, so they stay device-local keyed by
-  // the Gateway group name; nothing about them is sent over the protocol.
-  private val _categoryIcons = MutableStateFlow(loadCategoryIcons())
-  val categoryIcons: StateFlow<Map<String, String>> = _categoryIcons
-
+  // the group name within one scope; nothing about them is sent over the protocol.
   fun setCategoryIcon(
+    scope: String,
     category: String,
     iconKey: String?,
   ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
     val name = category.trim()
     if (name.isEmpty()) return
-    val current = _categoryIcons.value
-    val key = iconKey?.trim().orEmpty()
-    val next = if (key.isEmpty()) current - name else current + (name to key)
+    val current = _categoryIconsByScope.value
+    val scoped = current[key].orEmpty()
+    val glyph = iconKey?.trim().orEmpty()
+    val nextScoped = if (glyph.isEmpty()) scoped - name else scoped + (name to glyph)
+    val next = if (nextScoped.isEmpty()) current - key else current + (key to nextScoped)
     if (next == current) return
-    persistCategoryIcons(next)
-    _categoryIcons.value = next
+    persistScopedCategoryIcons(next)
+    _categoryIconsByScope.value = next
   }
 
   /** Renames carry the chosen glyph along; the group name is the only key. */
   fun renameCategoryIcon(
+    scope: String,
     from: String,
     to: String,
   ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
     val fromName = from.trim()
     val toName = to.trim()
     if (fromName.isEmpty() || toName.isEmpty() || fromName == toName) return
-    val current = _categoryIcons.value
-    val iconKey = current[fromName] ?: return
-    val next = (current - fromName) + (toName to iconKey)
-    persistCategoryIcons(next)
-    _categoryIcons.value = next
+    val current = _categoryIconsByScope.value
+    val scoped = current[key] ?: return
+    val iconKey = scoped[fromName] ?: return
+    val next = current + (key to ((scoped - fromName) + (toName to iconKey)))
+    persistScopedCategoryIcons(next)
+    _categoryIconsByScope.value = next
   }
 
-  fun removeCategoryIcon(category: String) {
+  fun removeCategoryIcon(
+    scope: String,
+    category: String,
+  ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
     val name = category.trim()
     if (name.isEmpty()) return
-    val current = _categoryIcons.value
-    if (name !in current) return
-    val next = current - name
-    persistCategoryIcons(next)
-    _categoryIcons.value = next
+    val current = _categoryIconsByScope.value
+    val scoped = current[key] ?: return
+    if (name !in scoped) return
+    val nextScoped = scoped - name
+    val next = if (nextScoped.isEmpty()) current - key else current + (key to nextScoped)
+    persistScopedCategoryIcons(next)
+    _categoryIconsByScope.value = next
+  }
+
+  /**
+   * The pre-scope lists were device-wide. The first agent that resolves a scope
+   * inherits them once so nothing the user created disappears; every other agent
+   * starts with its own sessions' categories only.
+   */
+  fun adoptLegacySessionGroupScope(scope: String) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
+    val legacyGroups = loadChatModelRefs(sessionCustomGroupsKey)
+    val legacyIcons = loadCategoryIcons()
+    val legacyCategory = plainPrefs.getString(sessionNewChatCategoryKey, "").orEmpty().trim()
+    if (legacyGroups.isEmpty() && legacyIcons.isEmpty() && legacyCategory.isEmpty()) return
+    if (legacyGroups.isNotEmpty() && key !in _sessionCustomGroupsByScope.value) {
+      setSessionCustomGroups(key, legacyGroups)
+    }
+    if (legacyIcons.isNotEmpty() && key !in _categoryIconsByScope.value) {
+      val next = _categoryIconsByScope.value + (key to legacyIcons)
+      persistScopedCategoryIcons(next)
+      _categoryIconsByScope.value = next
+    }
+    if (legacyCategory.isNotEmpty() && key !in _newChatCategoryByScope.value) {
+      setNewChatCategory(key, legacyCategory)
+    }
+    plainPrefs.edit {
+      remove(sessionCustomGroupsKey)
+      remove(sessionCategoryIconsKey)
+      remove(sessionNewChatCategoryKey)
+    }
   }
 
   // Gateway attention events kept as the Inbox ledger; see InboxNotificationRecorder.
@@ -572,6 +644,11 @@ class SecurePrefs(
 
   private val _sidebarVisiblePages = MutableStateFlow(loadSidebarVisiblePages())
   val sidebarVisiblePages: StateFlow<List<String>> = _sidebarVisiblePages
+
+  // Collapsed session-group headers belong to the same (gateway, agent) scope as
+  // the per-agent group names; a killed process must not reopen them.
+  private val _sidebarCollapsedGroupsByScope = MutableStateFlow(loadScopedCollapsedGroups())
+  val sidebarCollapsedGroupsByScope: StateFlow<Map<String, List<String>>> = _sidebarCollapsedGroupsByScope
 
   fun setLastDiscoveredStableId(value: String) {
     val trimmed = value.trim()
@@ -1430,12 +1507,6 @@ class SecurePrefs(
     _modelRecents.value = next
   }
 
-  fun setSessionCustomGroups(groups: List<String>) {
-    val sanitized = groups.map(String::trim).filter { it.isNotEmpty() }.distinct()
-    persistChatModelRefs(sessionCustomGroupsKey, sanitized)
-    _sessionCustomGroups.value = sanitized
-  }
-
   // Cold-start ordering hint: transcript cache rows do not carry pin metadata, so the
   // last authoritative pin set is kept here until the first live sessions.list lands.
   fun cachedPinnedSessionKeys(
@@ -1532,6 +1603,19 @@ class SecurePrefs(
     _sidebarVisiblePages.value = sanitized
   }
 
+  fun setSidebarCollapsedGroups(
+    scope: String,
+    groups: List<String>,
+  ) {
+    val key = scope.trim().takeIf(String::isNotEmpty) ?: return
+    val sanitized = groups.map(String::trim).filter { it.isNotEmpty() }.distinct()
+    val current = _sidebarCollapsedGroupsByScope.value
+    val next = if (sanitized.isEmpty()) current - key else current + (key to sanitized)
+    if (next == current) return
+    persistScopedCollapsedGroups(next)
+    _sidebarCollapsedGroupsByScope.value = next
+  }
+
   private fun persistChatModelRefs(
     key: String,
     refs: List<String>,
@@ -1552,12 +1636,88 @@ class SecurePrefs(
       }.toMap()
   }
 
-  private fun persistCategoryIcons(icons: Map<String, String>) {
-    if (icons.isEmpty()) {
-      plainPrefs.edit { remove(sessionCategoryIconsKey) }
+  private fun loadScopedGroupNames(): Map<String, List<String>> {
+    val raw = plainPrefs.getString(sessionCustomGroupsByScopeKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }
+      .getOrDefault(emptyMap())
+      .mapNotNull { (scope, names) ->
+        val key = scope.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        key to names.map(String::trim).filter { it.isNotEmpty() }.distinct()
+      }.toMap()
+  }
+
+  private fun persistScopedGroupNames(scoped: Map<String, List<String>>) {
+    if (scoped.isEmpty()) {
+      plainPrefs.edit { remove(sessionCustomGroupsByScopeKey) }
       return
     }
-    plainPrefs.edit { putString(sessionCategoryIconsKey, json.encodeToString(icons)) }
+    plainPrefs.edit { putString(sessionCustomGroupsByScopeKey, json.encodeToString(scoped)) }
+  }
+
+  private fun loadScopedCollapsedGroups(): Map<String, List<String>> {
+    val raw = plainPrefs.getString(sidebarCollapsedGroupsByScopeKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }
+      .getOrDefault(emptyMap())
+      .mapNotNull { (scope, names) ->
+        val key = scope.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        key to names.map(String::trim).filter { it.isNotEmpty() }.distinct()
+      }.toMap()
+  }
+
+  private fun persistScopedCollapsedGroups(scoped: Map<String, List<String>>) {
+    if (scoped.isEmpty()) {
+      plainPrefs.edit { remove(sidebarCollapsedGroupsByScopeKey) }
+      return
+    }
+    plainPrefs.edit { putString(sidebarCollapsedGroupsByScopeKey, json.encodeToString(scoped)) }
+  }
+
+  private fun loadScopedNewChatCategories(): Map<String, String> {
+    val raw = plainPrefs.getString(sessionNewChatCategoryByScopeKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, String>>(raw) }
+      .getOrDefault(emptyMap())
+      .mapNotNull { (scope, category) ->
+        val key = scope.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        val name = category.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        key to name
+      }.toMap()
+  }
+
+  private fun persistScopedNewChatCategories(scoped: Map<String, String>) {
+    if (scoped.isEmpty()) {
+      plainPrefs.edit { remove(sessionNewChatCategoryByScopeKey) }
+      return
+    }
+    plainPrefs.edit { putString(sessionNewChatCategoryByScopeKey, json.encodeToString(scoped)) }
+  }
+
+  private fun loadScopedCategoryIcons(): Map<String, Map<String, String>> {
+    val raw = plainPrefs.getString(sessionCategoryIconsByScopeKey, null)?.trim().orEmpty()
+    if (raw.isEmpty()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, Map<String, String>>>(raw) }
+      .getOrDefault(emptyMap())
+      .mapNotNull { (scope, icons) ->
+        val key = scope.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        val scoped =
+          icons
+            .mapNotNull { (name, iconKey) ->
+              val trimmedName = name.trim()
+              val trimmedKey = iconKey.trim()
+              if (trimmedName.isEmpty() || trimmedKey.isEmpty()) null else trimmedName to trimmedKey
+            }.toMap()
+        if (scoped.isEmpty()) null else key to scoped
+      }.toMap()
+  }
+
+  private fun persistScopedCategoryIcons(scoped: Map<String, Map<String, String>>) {
+    if (scoped.isEmpty()) {
+      plainPrefs.edit { remove(sessionCategoryIconsByScopeKey) }
+      return
+    }
+    plainPrefs.edit { putString(sessionCategoryIconsByScopeKey, json.encodeToString(scoped)) }
   }
 
   private fun loadInboxNotifications(): List<InboxNotification> {
@@ -1565,7 +1725,9 @@ class SecurePrefs(
     if (raw.isEmpty()) return emptyList()
     return runCatching { json.decodeFromString<List<InboxNotification>>(raw) }
       .getOrDefault(emptyList())
-      .filter { it.id.isNotBlank() }
+      // Decode keeps the legacy enum values alive; delivery hides retired
+      // categories (reply-complete and the removed task ledger).
+      .filter { it.id.isNotBlank() && it.kind.isInboxDeliverableKind() }
       .take(maxInboxNotifications)
   }
 

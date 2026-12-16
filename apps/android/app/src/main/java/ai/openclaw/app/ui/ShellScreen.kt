@@ -27,6 +27,7 @@ import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.i18n.nativeText
 import ai.openclaw.app.i18n.resolveNativeTextResource
 import ai.openclaw.app.i18n.verbatimText
+import ai.openclaw.app.resolveAgentIdFromMainSessionKey
 import ai.openclaw.app.systemagent.SystemAgentChatAccess
 import ai.openclaw.app.ui.design.AgentAvatarSource
 import ai.openclaw.app.ui.design.ClawAgentAvatar
@@ -165,6 +166,23 @@ private fun startupTab(raw: String): Tab = runCatching { Tab.valueOf(raw) }.getO
 
 private fun startupSettingsRoute(raw: String): SettingsRoute = runCatching { SettingsRoute.valueOf(raw) }.getOrDefault(SettingsRoute.Home)
 
+/**
+ * Which sidebar page the shell is showing. Home owns the agent's main session
+ * conversation only; any other chat keeps the pages list neutral.
+ */
+internal fun shellSidebarDestination(
+  nav: ShellNavigation,
+  homeActive: Boolean,
+): SidebarDestination? =
+  when {
+    nav.activeTab == Tab.Settings && nav.settingsRoute != SettingsRoute.Skills -> SidebarDestination.Settings
+    nav.activeTab == Tab.Overview -> SidebarDestination.Work
+    nav.activeTab == Tab.Chat && homeActive -> SidebarDestination.Home
+    nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Skills -> SidebarDestination.Skills
+    nav.activeTab == Tab.Sessions -> SidebarDestination.Threads
+    else -> null
+  }
+
 private val shellContentInsets: WindowInsets
   @Composable get() = WindowInsets.safeDrawing
 
@@ -292,6 +310,8 @@ fun ShellScreen(
         val chatSessionOwnerAgentId by viewModel.chatSessionOwnerAgentId.collectAsState()
         val chatSessions by viewModel.chatSessions.collectAsState()
         val chatSessionKey by viewModel.chatSessionKey.collectAsState()
+        val chatMainSessionKey by viewModel.mainSessionKey.collectAsState()
+        val chatLocalNewChatDraft by viewModel.chatLocalNewChatDraft.collectAsState()
         val gatewayConnectionDisplay by viewModel.gatewayConnectionDisplay.collectAsState()
         // "新对话" applies once per cold start. The draft is purely local: the
         // transcript is blanked without creating a gateway session, so the mask
@@ -340,6 +360,7 @@ fun ShellScreen(
 
         LaunchedEffect(nav.activeTab, runtimeInitialized) {
           val conversationScreenActive = nav.activeTab == Tab.Chat
+          viewModel.setConversationScreenVisible(conversationScreenActive)
           if (conversationScreenActive || conversationScreenWasActive || runtimeInitialized) {
             viewModel.setVoiceScreenActive(conversationScreenActive)
           }
@@ -376,22 +397,27 @@ fun ShellScreen(
           if (commandOpen || pendingTrust != null) closeSidebar()
         }
 
-        val activeSidebarDestination =
-          when {
-            nav.activeTab == Tab.Settings && nav.settingsRoute != SettingsRoute.Skills -> SidebarDestination.Settings
-            nav.activeTab == Tab.Overview -> SidebarDestination.Work
-            nav.activeTab == Tab.Chat -> SidebarDestination.Home
-            nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Skills -> SidebarDestination.Skills
-            nav.activeTab == Tab.Sessions -> SidebarDestination.Threads
-            else -> null
-          }
+        val homeSessionActive =
+          !chatLocalNewChatDraft &&
+            isSidebarHomeSessionActive(chatSessionKey, chatMainSessionKey)
+        val activeSidebarDestination = shellSidebarDestination(nav, homeActive = homeSessionActive)
         var handoffToken by remember { mutableIntStateOf(0) }
         val sidebarAnimationsEnabled = rememberSystemAnimationsEnabled()
         val selectSidebarDestination: (SidebarDestination) -> Unit = { destination ->
           when (destination) {
             SidebarDestination.Settings -> nav.openSettingsRoute(SettingsRoute.Home)
             SidebarDestination.Work -> nav.selectTab(Tab.Overview)
-            SidebarDestination.Home -> nav.selectTab(Tab.Chat)
+            SidebarDestination.Home -> {
+              nav.selectTab(Tab.Chat)
+              // Home is the agent's rolling main session: selecting it opens that
+              // conversation instead of whichever chat the tab was showing.
+              if (!homeSessionActive && chatMainSessionKey.isNotBlank()) {
+                viewModel.switchChatSession(
+                  chatMainSessionKey,
+                  ownerAgentId = resolveAgentIdFromMainSessionKey(chatMainSessionKey),
+                )
+              }
+            }
             SidebarDestination.Skills -> nav.openSettingsRoute(SettingsRoute.Skills)
             SidebarDestination.Threads -> nav.selectTab(Tab.Sessions)
           }
@@ -425,6 +451,7 @@ fun ShellScreen(
                 selectedAgentId = chatSessionOwnerAgentId ?: gatewayDefaultAgentId,
                 sessions = chatSessions,
                 activeSessionKey = chatSessionKey,
+                homeSessionKey = chatMainSessionKey,
                 activeDestination = activeSidebarDestination,
                 connection = gatewayConnectionDisplay,
                 visible =
@@ -2082,6 +2109,7 @@ private fun SettingsHomeScreen(
                 status = if (pendingAppUpdate != null) true else null,
               ),
               SettingsRow(SettingsRoute.Health, verbatimText(""), status = isConnected),
+              SettingsRow(SettingsRoute.Storage, verbatimText("")),
             ).filter { it.route.isAvailable(desktopObserveAvailable) }
 
           settingsSections(settingsRows).forEach { section ->
@@ -2601,6 +2629,7 @@ private fun settingsRouteTint(route: SettingsRoute): Color =
     SettingsRoute.SkillWorkshop,
     SettingsRoute.AppUpdate,
     SettingsRoute.Health,
+    SettingsRoute.Storage,
     -> SettingsTileGreen
 
     SettingsRoute.CronJobs -> SettingsTileYellow

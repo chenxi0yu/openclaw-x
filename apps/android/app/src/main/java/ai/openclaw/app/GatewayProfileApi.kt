@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 internal const val GATEWAY_OWNER_PROFILE_ID = "gateway-owner"
 
 internal const val GATEWAY_PROFILE_REFRESH_TTL_MS = 5 * 60_000L
-private const val PROFILE_AVATAR_CACHE_SOURCE_PREFIX = "profile-avatar:"
+internal const val PROFILE_AVATAR_CACHE_SOURCE_PREFIX = "profile-avatar:"
 private const val MAX_PROFILE_AVATAR_BYTES = 2 * 1024 * 1024
 private const val MAX_PROFILE_DISPLAY_NAME_LENGTH = 256
 

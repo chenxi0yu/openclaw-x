@@ -308,6 +308,7 @@ internal fun SettingsDetailScreen(
     SettingsRoute.Health -> HealthLogsSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.About -> AboutSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Licenses -> LicensesSettingsScreen(onBack = onBack)
+    SettingsRoute.Storage -> StorageSettingsScreen(viewModel = viewModel, onBack = onBack)
   }
 }
 

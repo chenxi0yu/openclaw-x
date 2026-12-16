@@ -15,7 +15,10 @@ import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,7 +60,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +74,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -663,12 +672,19 @@ internal fun SidebarGroupHeader(
   title: String,
   icon: ImageVector?,
   canManage: Boolean,
+  expanded: Boolean,
   palette: SidebarPalette,
+  onToggleExpanded: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
 ) {
   val haptics = rememberClawHaptics()
   val menuTrigger = clawMorphTrigger(LocalClawMorphMenuHost.current)
+  val arrowRotation by animateFloatAsState(
+    targetValue = if (expanded) 0f else 180f,
+    animationSpec = tween(durationMillis = 180),
+    label = "sidebar group arrow",
+  )
   Row(
     modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -682,18 +698,23 @@ internal fun SidebarGroupHeader(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       // The glyph is the device-local category identity chosen in the category
-      // editor; the Gateway group catalog only carries the name. The fixed gap
-      // keeps the title column aligned with session titles whether or not a
-      // glyph is present (and left-aligns the glyph with session icons).
-      icon?.let {
-        Icon(
-          imageVector = it,
-          contentDescription = null,
-          tint = palette.muted,
-          modifier = Modifier.size(14.dp),
-        )
+      // editor; the Gateway group catalog only carries the name. It sits in a
+      // slot the size of the session-row icon so the two columns share one centre
+      // line, and the fixed gap keeps titles aligned with session titles whether
+      // or not a glyph is present.
+      if (icon != null) {
+        Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.muted,
+            modifier = Modifier.size(14.dp),
+          )
+        }
+        Spacer(Modifier.width(10.dp))
+      } else {
+        Spacer(Modifier.width(32.dp))
       }
-      Spacer(Modifier.width(if (icon != null) 18.dp else 32.dp))
       Text(
         text = title,
         style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
@@ -740,5 +761,52 @@ internal fun SidebarGroupHeader(
         )
       }
     }
+    Box(
+      modifier =
+        Modifier
+          .size(40.dp)
+          .clip(RoundedCornerShape(20.dp))
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+          ) {
+            haptics.tap()
+            onToggleExpanded()
+          }.semantics { contentDescription = if (expanded) "折叠分组" else "展开分组" },
+      contentAlignment = Alignment.Center,
+    ) {
+      SidebarGroupChevron(angle = arrowRotation, tint = palette.muted)
+    }
+  }
+}
+
+/**
+ * Hand-drawn grouping chevron: a thin two-stroke caret, pointing up at
+ * rotation 0 (expanded) and rotating 180 degrees to point down when collapsed.
+ * Miuix has no plain caret glyph — its icon set only carries heavier arrows —
+ * so the shape is drawn directly to stay light next to the caption.
+ */
+@Composable
+private fun SidebarGroupChevron(
+  angle: Float,
+  tint: Color,
+) {
+  Canvas(modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = angle }) {
+    val halfWidth = 5.dp.toPx()
+    val height = 4.4.dp.toPx()
+    val centerX = size.width / 2f
+    val top = size.height / 2f - height / 2f
+    val caret =
+      Path().apply {
+        moveTo(centerX - halfWidth, top + height)
+        lineTo(centerX, top)
+        lineTo(centerX + halfWidth, top + height)
+      }
+    drawPath(
+      path = caret,
+      color = tint,
+      style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
   }
 }

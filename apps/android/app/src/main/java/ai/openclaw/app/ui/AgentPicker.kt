@@ -18,7 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -99,9 +99,10 @@ internal fun AgentPicker(
           // The trigger must wrap the glass and press layer, not sit inside them.
           .then(morphTrigger.modifier)
           .then(if (backdrop != null) Modifier.clawPressDrag(pressDrag) else Modifier)
-          .widthIn(max = 220.dp)
+          // Cap the pill at about five characters of the agent name (see the
+          // row paddings and icon widths below); shorter names keep a short pill.
+          .widthIn(max = 156.dp)
           .height(SidebarControlHeight)
-          .clip(capsule)
           .clickable(
             interactionSource = interaction,
             indication = null,
@@ -128,20 +129,21 @@ internal fun AgentPicker(
           modifier =
             Modifier
               .matchParentSize()
-              .graphicsLayer { alpha = chromeAlpha }
+              .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, capsule, dark) }
               .clip(capsule)
               .clawLiquidGlassMaterial(backdrop, dark, capsule, blurRadius = 3.dp),
         )
       }
       Row(
-        modifier = Modifier.fillMaxSize().padding(start = 6.dp, end = 12.dp),
+        // Leading inset centres the 28dp avatar on the 22dp row-icon column
+        // below (14dp bar padding + 12dp row padding + 11dp icon centre).
+        modifier = Modifier.fillMaxHeight().padding(start = 9.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         state.selected?.let { selected -> AgentPickerAvatar(agent = selected, size = 28) }
         Text(
           text = label,
-          modifier = Modifier.weight(1f),
           style = ClawTheme.type.body.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
           color = ClawTheme.colors.text,
           maxLines = 1,
