@@ -1564,6 +1564,11 @@ class NodeRuntime private constructor(
   private val _isForeground = MutableStateFlow(initialForeground)
   val isForeground: StateFlow<Boolean> = _isForeground.asStateFlow()
 
+  // Declared before the init blocks: the notification collector launched from
+  // init captures this flow immediately on Dispatchers.IO, so leaving it below
+  // the init block would expose an uninitialized (null) field in release builds.
+  private val _conversationScreenVisible = MutableStateFlow(false)
+
   private data class TalkPttOwnership(
     val captureId: String,
     val epoch: Long,
@@ -3986,8 +3991,6 @@ class NodeRuntime private constructor(
     }
     // Don't re-enable on active=true; mic toggle drives that
   }
-
-  private val _conversationScreenVisible = MutableStateFlow(false)
 
   /**
    * The shell's conversation tab is the visible screen. Reply notifications
