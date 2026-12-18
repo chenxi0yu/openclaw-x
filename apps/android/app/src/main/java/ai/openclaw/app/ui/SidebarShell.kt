@@ -65,11 +65,6 @@ internal data class BookPaneBounds(
 
 private val SidebarDrawerMaxWidth = 360.dp
 
-// The page card shrinks by this fraction of its size at full drawer reveal:
-// enough to read as "behind the drawer" without competing with the drawer's own
-// horizontal motion.
-private const val SidebarPageShrink = 0.04f
-
 // Deliberately larger than the global 26dp card radius so the sheet's right
 // corners read at a glance; the shadow silhouette is stamped from the same
 // shape so the falloff follows the corner curvature.
@@ -202,9 +197,9 @@ internal fun SidebarNavigationShell(
       // layout and global positions untouched and only re-records the draw pass.
       // resolvedDrawerOffset still guards the NaN-before-first-layout case: a
       // NaN translation poisons the layer's hit-test transform.
-      // No dim layer: the shrink is the whole effect, so the gap around the
-      // card shows the shell's own canvas. Add a black backing here if the
-      // seam ever needs more contrast.
+      // No dim layer and no shrink: the page only translates under the drawer
+      // so the shell's canvas shows through the seam. Add a black backing here
+      // if the seam ever needs more contrast.
       Box(modifier = Modifier.fillMaxSize()) {
         Box(
           modifier =
@@ -213,15 +208,9 @@ internal fun SidebarNavigationShell(
               .drawWithCache {
                 onDrawWithContent {
                   val offset = resolvedDrawerOffset(drawerState.currentOffset, drawerWidthPx)
-                  val fraction = ((offset + drawerWidthPx) / drawerWidthPx).coerceIn(0f, 1f)
-                  // We want content translationX: 0 (closed) → drawerWidthPx (open),
-                  // shrinking slightly about its centre as the drawer takes over.
+                  // Content translationX: 0 (closed) → drawerWidthPx (open).
                   val translation = drawerWidthPx + offset
-                  val scale = 1f - SidebarPageShrink * fraction
-                  withTransform({
-                    translate(translation, 0f)
-                    scale(scale, scale, pivot = Offset(size.width / 2f, size.height / 2f))
-                  }) {
+                  withTransform({ translate(translation, 0f) }) {
                     this@onDrawWithContent.drawContent()
                   }
                 }

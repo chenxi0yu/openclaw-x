@@ -9,9 +9,11 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,8 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -138,11 +142,11 @@ internal fun ChatAssistantActionBar(
     } else {
       Modifier
     }
-  Column(modifier = modifier.fillMaxWidth().padding(top = 6.dp).then(entranceModifier)) {
-    HorizontalDivider(thickness = 0.5.dp, color = ClawTheme.colors.border)
+  Column(modifier = modifier.fillMaxWidth().padding(top = 8.dp).then(entranceModifier)) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+      modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       ActionBarButton(
         icon = MiuixIcons.Medium.MiuixCopy,
@@ -182,6 +186,9 @@ private fun ActionBarButton(
   onClick: () -> Unit,
 ) {
   val haptics = rememberClawHaptics()
+  val colors = ClawTheme.colors
+  val dark = colors.canvas.luminance() < 0.5f
+  val shape = remember { RoundedCornerShape(12.dp) }
   val interaction = remember { MutableInteractionSource() }
   val pressed by interaction.collectIsPressedAsState()
   val scale by animateFloatAsState(
@@ -194,7 +201,14 @@ private fun ActionBarButton(
       Modifier
         .testTag(testTag)
         .size(36.dp)
-        .clip(CircleShape)
+        .shadow(
+          elevation = 4.dp,
+          shape = shape,
+          clip = false,
+          ambientColor = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
+          spotColor = Color.Black.copy(alpha = if (dark) 0.42f else 0.18f),
+        ).clip(shape)
+        .background(colors.surfaceRaised)
         .clickable(
           interactionSource = interaction,
           indication = null,

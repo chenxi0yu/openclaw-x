@@ -9,12 +9,11 @@ import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
 import ai.openclaw.app.ui.design.clawLiquidGlassMaterial
 import ai.openclaw.app.ui.design.clawMorphTrigger
 import ai.openclaw.app.ui.design.rememberClawHaptics
-import ai.openclaw.app.ui.design.sessionColor
-import ai.openclaw.app.ui.design.sessionColorStripe
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -25,6 +24,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -57,12 +57,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
@@ -73,6 +76,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -96,22 +100,37 @@ import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import kotlin.math.abs
-import top.yukonga.miuix.kmp.icon.extended.Alarm as MiuixAlarm
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward as MiuixChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close as MiuixClose
-import top.yukonga.miuix.kmp.icon.extended.ContactsCircle as MiuixContactsCircle
 import top.yukonga.miuix.kmp.icon.extended.Lock as MiuixLock
-import top.yukonga.miuix.kmp.icon.extended.Messages as MiuixMessages
 import top.yukonga.miuix.kmp.icon.extended.Ok as MiuixOk
 import top.yukonga.miuix.kmp.icon.extended.Pin as MiuixPin
 import top.yukonga.miuix.kmp.icon.extended.Report as MiuixReport
 import top.yukonga.miuix.kmp.icon.extended.Search as MiuixSearch
 import top.yukonga.miuix.kmp.icon.extended.Timer as MiuixTimer
 
-internal val SidebarControlHeight = 40.dp
+/** Matches the chat header's controls (ClawTheme.spacing.touchTarget = 48dp). */
+internal val SidebarControlHeight = 48.dp
 
-/** Search + inbox controls sit a touch taller than the header buttons. */
-internal val SidebarBottomControlHeight = 46.dp
+internal val SidebarBottomControlHeight = 48.dp
+
+/** Frosted-glass tuning shared by the sidebar's top and bottom glass controls. */
+private val SidebarGlassBlurRadius = 8.dp
+
+@Composable
+internal fun Modifier.clawSidebarFrostedGlass(
+  backdrop: Backdrop?,
+  dark: Boolean,
+  shape: Shape,
+): Modifier =
+  clawLiquidGlassMaterial(
+    backdrop = backdrop,
+    dark = dark,
+    shape = shape,
+    blurRadius = SidebarGlassBlurRadius,
+    tintAlpha = if (dark) 0.22f else 0.28f,
+    scrimAlpha = if (dark) 0.08f else 0.14f,
+  )
 
 @Composable
 internal fun sidebarSearchLabel(): String = nativeString("Search sessions")
@@ -138,7 +157,7 @@ internal fun SidebarSearchField(
         .clip(shape)
         .then(
           if (backdrop != null) {
-            Modifier.clawLiquidGlassMaterial(backdrop, dark, shape, blurRadius = 3.dp)
+            Modifier.clawSidebarFrostedGlass(backdrop, dark, shape)
           } else {
             Modifier.background(palette.elevated)
           },
@@ -221,13 +240,44 @@ internal fun GraphicsLayerScope.applyClawGlassCapsuleShadow(
   spotShadowColor = Color.Black.copy(alpha = if (dark) 0.58f else 0.30f)
 }
 
-/** Hairline separating the pages block and each thread group; spans the row pill width, not the panel. */
+private val SidebarCardBleed = 6.dp
+private val SidebarCardShape = RoundedCornerShape(ClawGlassMenuDefaults.CornerRadius + SidebarCardBleed)
+
+/**
+ * Lets the card extend past the list column by one inset on each side while its
+ * rows keep the original page width. The 6dp bleed plus the 6dp inner padding
+ * makes the 26dp row capsule corners concentric with the 32dp card corners.
+ */
+private fun Modifier.sidebarCardBleed(bleed: Dp): Modifier =
+  layout { measurable, constraints ->
+    if (!constraints.hasBoundedWidth) {
+      val placeable = measurable.measure(constraints)
+      return@layout layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+    val bleedPx = bleed.roundToPx()
+    val expandedWidth = constraints.maxWidth + bleedPx * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = expandedWidth, maxWidth = expandedWidth))
+    layout(constraints.maxWidth, placeable.height) {
+      placeable.placeRelative(-bleedPx, 0)
+    }
+  }
+
+/** Rounded white card that groups the sidebar pages or one thread category. */
 @Composable
-internal fun SidebarSectionDivider(palette: SidebarPalette) {
-  HorizontalDivider(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-    thickness = 1.dp,
-    color = palette.hairline,
+internal fun SidebarCard(
+  palette: SidebarPalette,
+  modifier: Modifier = Modifier,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  Column(
+    modifier =
+      Modifier
+        .sidebarCardBleed(SidebarCardBleed)
+        .then(modifier)
+        .clip(SidebarCardShape)
+        .background(palette.elevated)
+        .padding(horizontal = SidebarCardBleed),
+    content = content,
   )
 }
 
@@ -257,16 +307,48 @@ internal fun SidebarChevron(
 }
 
 /**
- * Recent rows no longer carry a source subtitle, so the origin is shown as a
- * leading glyph: person for app-created (user) threads, clock for cron, and a
- * chat bubble for inbound channels.
+ * Experimental session glyph: a neutral gray circle holding a white message
+ * bubble whose horizontal lines stand in for the thread content.
  */
-internal fun sidebarSessionOriginIcon(sessionKey: String): ImageVector =
-  when (sessionSourceKey(sessionKey)) {
-    null -> MiuixIcons.Medium.MiuixContactsCircle
-    "cron" -> MiuixIcons.Medium.MiuixAlarm
-    else -> MiuixIcons.Medium.MiuixMessages
+@Composable
+private fun SidebarSessionGlyph(
+  palette: SidebarPalette,
+  modifier: Modifier = Modifier,
+) {
+  val circleColor =
+    if (palette.background.luminance() < 0.5f) Color(0xFF5F6370) else Color(0xFF9B9EA8)
+  Canvas(modifier = modifier) {
+    drawCircle(color = circleColor)
+    val bubbleWidth = size.width * 0.56f
+    val bubbleHeight = size.height * 0.44f
+    val bubbleLeft = (size.width - bubbleWidth) / 2f
+    val bubbleTop = (size.height - bubbleHeight) / 2f
+    drawRoundRect(
+      color = Color.White,
+      topLeft = Offset(bubbleLeft, bubbleTop),
+      size = Size(bubbleWidth, bubbleHeight),
+      cornerRadius = CornerRadius(bubbleHeight * 0.34f, bubbleHeight * 0.34f),
+    )
+    val strokeWidth = size.height * 0.065f
+    val lineInset = bubbleWidth * 0.2f
+    val firstLineY = bubbleTop + bubbleHeight * 0.36f
+    val secondLineY = bubbleTop + bubbleHeight * 0.64f
+    drawLine(
+      color = circleColor,
+      start = Offset(bubbleLeft + lineInset, firstLineY),
+      end = Offset(bubbleLeft + bubbleWidth - lineInset, firstLineY),
+      strokeWidth = strokeWidth,
+      cap = StrokeCap.Round,
+    )
+    drawLine(
+      color = circleColor,
+      start = Offset(bubbleLeft + lineInset, secondLineY),
+      end = Offset(bubbleLeft + bubbleWidth - lineInset * 1.8f, secondLineY),
+      strokeWidth = strokeWidth,
+      cap = StrokeCap.Round,
+    )
   }
+}
 
 @Composable
 internal fun SidebarSectionTitle(
@@ -623,16 +705,10 @@ internal fun SidebarSessionRow(
     selected = selected,
     stateDescription = sessionStateDescription,
     palette = palette,
-    stripeColor = ClawTheme.colors.sessionColor(session.color),
     onClick = onClick,
     menuContent = menuContent,
   ) {
-    Icon(
-      imageVector = sidebarSessionOriginIcon(session.key),
-      contentDescription = null,
-      tint = palette.muted,
-      modifier = Modifier.size(22.dp),
-    )
+    SidebarSessionGlyph(palette = palette, modifier = Modifier.size(22.dp))
     Text(
       text = sidebarSessionTitle(session),
       style = ClawTheme.type.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
@@ -661,7 +737,6 @@ internal fun SidebarRowSurface(
   stateDescription: String? = null,
   palette: SidebarPalette,
   enabled: Boolean = true,
-  stripeColor: Color? = null,
   onClick: () -> Unit,
   // Supplying a menu is what arms the long-press gesture: rows without actions
   // keep their plain tap behavior and never consume a long press.
@@ -727,7 +802,6 @@ internal fun SidebarRowSurface(
           .heightIn(min = 48.dp)
           .clip(RoundedCornerShape(ClawGlassMenuDefaults.CornerRadius))
           .background(if (selected == true) palette.selection else Color.Transparent)
-          .sessionColorStripe(stripeColor)
           .then(interactionModifier)
           .then(
             if (selected == null || menuContent == null) {

@@ -7,7 +7,6 @@ import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
 import ai.openclaw.app.ui.design.agentAvatarSource
-import ai.openclaw.app.ui.design.clawLiquidGlassMaterial
 import ai.openclaw.app.ui.design.clawMorphTrigger
 import ai.openclaw.app.ui.design.clawPressDrag
 import ai.openclaw.app.ui.design.rememberClawHaptics
@@ -131,7 +130,7 @@ internal fun AgentPicker(
               .matchParentSize()
               .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, capsule, dark) }
               .clip(capsule)
-              .clawLiquidGlassMaterial(backdrop, dark, capsule, blurRadius = 3.dp),
+              .clawSidebarFrostedGlass(backdrop, dark, capsule),
         )
       }
       Row(

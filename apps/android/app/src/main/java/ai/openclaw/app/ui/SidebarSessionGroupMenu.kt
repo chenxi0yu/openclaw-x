@@ -15,6 +15,8 @@ import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -685,15 +687,32 @@ internal fun SidebarGroupHeader(
     animationSpec = tween(durationMillis = 180),
     label = "sidebar group arrow",
   )
+  // Collapsed groups stand in for a session row, so the caption and glyph grow
+  // smoothly to the session-title size while the header folds.
+  val titleSize by animateFloatAsState(
+    targetValue = if (expanded) 12f else 16f,
+    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+    label = "sidebar group title size",
+  )
+  val titleLineHeight by animateFloatAsState(
+    targetValue = if (expanded) 16f else 22f,
+    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+    label = "sidebar group title line height",
+  )
+  val iconSize by animateDpAsState(
+    targetValue = if (expanded) 14.dp else 22.dp,
+    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+    label = "sidebar group icon size",
+  )
   Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
       modifier =
         Modifier
           .weight(1f)
-          .heightIn(min = 40.dp)
+          .heightIn(min = 48.dp)
           .padding(end = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -708,7 +727,7 @@ internal fun SidebarGroupHeader(
             imageVector = icon,
             contentDescription = null,
             tint = palette.muted,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(iconSize),
           )
         }
         Spacer(Modifier.width(10.dp))
@@ -717,7 +736,12 @@ internal fun SidebarGroupHeader(
       }
       Text(
         text = title,
-        style = ClawTheme.type.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+        style =
+          ClawTheme.type.caption.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = titleSize.sp,
+            lineHeight = titleLineHeight.sp,
+          ),
         color = palette.muted,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
