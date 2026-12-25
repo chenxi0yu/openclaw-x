@@ -24,6 +24,15 @@ data class GatewayCronRunSummary(
   val deliveryStatus: String?,
   val sessionKey: String?,
   val model: String?,
+  val jobId: String? = null,
+  val jobName: String? = null,
+  val deliverySuppressionReason: String? = null,
+)
+
+data class GatewayCronAllRunsState(
+  val loading: Boolean = false,
+  val runs: List<GatewayCronRunSummary> = emptyList(),
+  val error: String? = null,
 )
 
 sealed interface GatewayCronRunHistoryState {
@@ -517,8 +526,18 @@ internal fun parseGatewayCronRunHistory(entries: JsonArray?): List<GatewayCronRu
         deliveryStatus = value.string("deliveryStatus"),
         sessionKey = value.string("sessionKey"),
         model = value.string("model"),
+        jobId = value.string("jobId"),
+        jobName = value.string("jobName"),
+        deliverySuppressionReason = value.string("deliverySuppressionReason"),
       )
     }.orEmpty()
+
+internal fun cronAllRunsParams(limit: Int = 100): String =
+  buildJsonObject {
+    put("scope", JsonPrimitive("all"))
+    put("limit", JsonPrimitive(limit))
+    put("sortDir", JsonPrimitive("desc"))
+  }.toString()
 
 private fun buildCronSchedulePatch(
   original: GatewayCronJobDetail,

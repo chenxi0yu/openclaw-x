@@ -67,7 +67,7 @@ internal data class CachedAgentCatalog(
   val agents: List<GatewayAgentSummary> = emptyList(),
 )
 
-internal val defaultSidebarPageOrder = listOf("settings", "work", "home", "skills", "threads")
+internal val defaultSidebarPageOrder = listOf("settings", "work", "home", "usage", "automation", "skills", "threads")
 internal val defaultSidebarVisiblePages = defaultSidebarPageOrder
 
 /** Navigation anchors the sidebar refuses to hide; only ordering is user-owned. */
@@ -160,6 +160,8 @@ class SecurePrefs(
     private const val cachedAgentAvatarMaxChars = 2 * 1024 * 1024
     private const val sidebarPageOrderKey = "sidebar.pageOrder"
     private const val sidebarVisiblePagesKey = "sidebar.visiblePages"
+    private const val sidebarUsageDefaultAddedKey = "sidebar.usageDefaultAdded"
+    private const val sidebarAutomationDefaultAddedKey = "sidebar.automationDefaultAdded"
     private const val sidebarCollapsedGroupsByScopeKey = "sidebar.collapsedGroupsByScope"
 
     // App update settings: which release mirror to query and whether to check on
@@ -1127,6 +1129,7 @@ class SecurePrefs(
   }
 
   fun setVoiceMicEnabled(value: Boolean) {
+    if (_voiceMicEnabled.value == value) return
     plainPrefs.edit { putBoolean(voiceMicEnabledKey, value) }
     _voiceMicEnabled.value = value
   }
@@ -1803,12 +1806,27 @@ class SecurePrefs(
 
   private fun loadSidebarPageOrder(): List<String> = sanitizeSidebarPageOrder(loadChatModelRefs(sidebarPageOrderKey))
 
-  private fun loadSidebarVisiblePages(): List<String> =
-    if (!plainPrefs.contains(sidebarVisiblePagesKey)) {
-      defaultSidebarVisiblePages
-    } else {
-      sanitizeSidebarVisiblePages(loadChatModelRefs(sidebarVisiblePagesKey))
+  private fun loadSidebarVisiblePages(): List<String> {
+    val stored =
+      if (!plainPrefs.contains(sidebarVisiblePagesKey)) {
+        defaultSidebarVisiblePages
+      } else {
+        sanitizeSidebarVisiblePages(loadChatModelRefs(sidebarVisiblePagesKey))
+      }
+    // Existing installs predate the Usage page: join it to their saved visible
+    // set once, then leave hiding it entirely to the user.
+    var current = stored
+    if (!plainPrefs.getBoolean(sidebarUsageDefaultAddedKey, false)) {
+      current = sanitizeSidebarVisiblePages(current + "usage")
+      plainPrefs.edit { putBoolean(sidebarUsageDefaultAddedKey, true) }
     }
+    if (!plainPrefs.getBoolean(sidebarAutomationDefaultAddedKey, false)) {
+      current = sanitizeSidebarVisiblePages(current + "automation")
+      plainPrefs.edit { putBoolean(sidebarAutomationDefaultAddedKey, true) }
+    }
+    if (current != stored) persistChatModelRefs(sidebarVisiblePagesKey, current)
+    return current
+  }
 
   private fun loadChatModelRefs(key: String): List<String> {
     val raw = plainPrefs.getString(key, null)?.trim()

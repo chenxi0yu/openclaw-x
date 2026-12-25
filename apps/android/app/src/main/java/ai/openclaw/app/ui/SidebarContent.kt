@@ -24,6 +24,7 @@ import ai.openclaw.app.ui.design.clawBackdropBottomBar
 import ai.openclaw.app.ui.design.clawBackdropTopBar
 import ai.openclaw.app.ui.design.clawPressDrag
 import ai.openclaw.app.ui.design.clawSelectionTravel
+import ai.openclaw.app.ui.design.drawClawSoftPillShadow
 import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
@@ -69,6 +70,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -174,6 +177,8 @@ internal enum class SidebarDestination(
   Settings(stableId = "settings", icon = MiuixIcons.Medium.MiuixSettings),
   Work(stableId = "work", icon = MiuixIcons.Medium.MiuixTasks),
   Home(stableId = "home", icon = MiuixIcons.Medium.MiuixHome),
+  Usage(stableId = "usage", icon = Icons.Outlined.BarChart),
+  Automation(stableId = "automation", icon = Icons.Outlined.Bolt),
   Skills(stableId = "skills", icon = MiuixIcons.Medium.MiuixAll),
   Threads(stableId = "threads", icon = MiuixIcons.Medium.MiuixMessages),
 }
@@ -183,6 +188,8 @@ internal fun SidebarDestination.localizedLabel(): String =
     SidebarDestination.Settings -> nativeString("Settings")
     SidebarDestination.Work -> nativeString("Work")
     SidebarDestination.Home -> nativeString("Home")
+    SidebarDestination.Usage -> "用量"
+    SidebarDestination.Automation -> nativeString("Automations")
     SidebarDestination.Skills -> nativeString("Skills")
     SidebarDestination.Threads -> nativeString("Threads")
   }
@@ -1308,13 +1315,18 @@ private fun SidebarAgentFallback(
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
   val shape = remember { RoundedCornerShape(percent = 50) }
-  Box(modifier = modifier.height(SidebarControlHeight)) {
+  Box(
+    modifier =
+      modifier
+        .height(SidebarControlHeight)
+        .then(if (backdrop != null) Modifier.drawBehind { drawClawSoftPillShadow(chromeAlpha) } else Modifier),
+  ) {
     if (backdrop != null) {
       Box(
         modifier =
           Modifier
             .matchParentSize()
-            .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, shape, dark) }
+            .graphicsLayer { alpha = chromeAlpha }
             .clip(shape)
             .clawSidebarFrostedGlass(backdrop, dark, shape),
       )
@@ -1356,6 +1368,7 @@ private fun SidebarGlassIconButton(
       modifier
         .clawPressDrag(pressDrag)
         .size(controlSize)
+        .then(if (backdrop != null) Modifier.drawBehind { drawClawSoftPillShadow(chromeAlpha) } else Modifier)
         .clickable(
           enabled = enabled,
           interactionSource = interaction,
@@ -1375,7 +1388,7 @@ private fun SidebarGlassIconButton(
         modifier =
           Modifier
             .matchParentSize()
-            .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, CircleShape, dark) }
+            .graphicsLayer { alpha = chromeAlpha }
             .clip(CircleShape)
             .clawSidebarFrostedGlass(backdrop, dark, CircleShape),
       )

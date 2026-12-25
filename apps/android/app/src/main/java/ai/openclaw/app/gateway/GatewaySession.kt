@@ -1612,10 +1612,10 @@ class GatewaySession(
         if (shouldRetryWithDeviceToken) {
           target.pendingDeviceTokenRetry = true
           target.deviceTokenRetryBudgetUsed = true
-        } else if (
-          selectedAuth.attemptedDeviceTokenRetry &&
-          shouldClearStoredDeviceTokenAfterRetry(error)
-        ) {
+        } else if (storedToken != null && shouldClearStoredDeviceToken(error, selectedAuth)) {
+          // A rejected stored device token must not be resent forever: after a
+          // re-approval the gateway rotates device tokens, so keeping the stale
+          // one wedges the connection on AUTH_TOKEN_MISMATCH/AUTH_DEVICE_TOKEN_MISMATCH.
           deviceAuthStore.clearToken(target.endpoint.stableId, identity.deviceId, target.options.role, onlyIfToken = storedToken)
         }
         throw GatewayConnectFailure(error)
@@ -2416,7 +2416,20 @@ class GatewaySession(
         pendingDeviceTokenRetry = target.pendingDeviceTokenRetry,
       )
 
-  private fun shouldClearStoredDeviceTokenAfterRetry(error: ErrorShape): Boolean = error.details?.code == "AUTH_DEVICE_TOKEN_MISMATCH"
+  private fun shouldClearStoredDeviceToken(
+    error: ErrorShape,
+    selectedAuth: SelectedConnectAuth,
+  ): Boolean {
+    val detailCode = error.details?.code
+    if (selectedAuth.attemptedDeviceTokenRetry) {
+      return detailCode == "AUTH_DEVICE_TOKEN_MISMATCH"
+    }
+    // A device-token-only profile presents the stored token as the primary
+    // credential; the gateway then reports AUTH_TOKEN_MISMATCH (or
+    // AUTH_DEVICE_TOKEN_MISMATCH) once that token has been rotated.
+    return selectedAuth.authSource == GatewayConnectAuthSource.DEVICE_TOKEN &&
+      (detailCode == "AUTH_TOKEN_MISMATCH" || detailCode == "AUTH_DEVICE_TOKEN_MISMATCH")
+  }
 
   private fun isTrustedDeviceRetryEndpoint(
     endpoint: GatewayEndpoint,

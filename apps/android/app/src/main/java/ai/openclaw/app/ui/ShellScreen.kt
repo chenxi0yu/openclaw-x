@@ -33,7 +33,6 @@ import ai.openclaw.app.ui.design.AgentAvatarSource
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawDesignTheme
 import ai.openclaw.app.ui.design.ClawEmptyState
-import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawListItem
 import ai.openclaw.app.ui.design.ClawPanel
 import ai.openclaw.app.ui.design.ClawPlainIconButton
@@ -43,20 +42,15 @@ import ai.openclaw.app.ui.design.ClawSecondaryButton
 import ai.openclaw.app.ui.design.ClawSeparatedColumn
 import ai.openclaw.app.ui.design.ClawStatus
 import ai.openclaw.app.ui.design.ClawTheme
-import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
-import ai.openclaw.app.ui.design.ClawTopBarContentHeight
 import ai.openclaw.app.ui.design.LocalClawHapticsEnabled
 import ai.openclaw.app.ui.design.OpenClawMascot
 import ai.openclaw.app.ui.design.SIDEBAR_HANDOFF_MS
 import ai.openclaw.app.ui.design.agentAvatarSource
-import ai.openclaw.app.ui.design.clawBackdropTopBar
 import ai.openclaw.app.ui.design.clawPageFade
 import ai.openclaw.app.ui.design.clawPagePush
-import ai.openclaw.app.ui.design.rememberClawBackdrop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -143,11 +137,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.window.layout.DisplayFeature
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -175,10 +168,12 @@ internal fun shellSidebarDestination(
   homeActive: Boolean,
 ): SidebarDestination? =
   when {
-    nav.activeTab == Tab.Settings && nav.settingsRoute != SettingsRoute.Skills -> SidebarDestination.Settings
+    nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Skills -> SidebarDestination.Skills
+    nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Usage -> SidebarDestination.Usage
+    nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.CronJobs -> SidebarDestination.Automation
+    nav.activeTab == Tab.Settings -> SidebarDestination.Settings
     nav.activeTab == Tab.Overview -> SidebarDestination.Work
     nav.activeTab == Tab.Chat && homeActive -> SidebarDestination.Home
-    nav.activeTab == Tab.Settings && nav.settingsRoute == SettingsRoute.Skills -> SidebarDestination.Skills
     nav.activeTab == Tab.Sessions -> SidebarDestination.Threads
     else -> null
   }
@@ -229,6 +224,12 @@ fun ShellScreen(
       var inboxOpen by rememberSaveable { mutableStateOf(false) }
       var peopleOpen by rememberSaveable { mutableStateOf(false) }
       var inboxWebPath by rememberSaveable { mutableStateOf<String?>(null) }
+      // Settings root tab (Nodes = native settings, Gateway = Control UI WebView)
+      // plus the open gateway detail page; hoisted here so the tab survives
+      // leaving and re-entering the Settings tab.
+      var settingsRootTabName by rememberSaveable { mutableStateOf(SettingsRootTab.Nodes.name) }
+      var gatewayDetailPath by rememberSaveable { mutableStateOf<String?>(null) }
+      var gatewayDetailTitle by rememberSaveable { mutableStateOf<String?>(null) }
       var conversationScreenWasActive by rememberSaveable { mutableStateOf(false) }
       val pendingTrust by viewModel.pendingGatewayTrust.collectAsState()
       val pendingAppUpdate by viewModel.pendingAppUpdate.collectAsState()
@@ -418,6 +419,8 @@ fun ShellScreen(
                 )
               }
             }
+            SidebarDestination.Usage -> nav.openSettingsRoute(SettingsRoute.Usage)
+            SidebarDestination.Automation -> nav.openSettingsRoute(SettingsRoute.CronJobs)
             SidebarDestination.Skills -> nav.openSettingsRoute(SettingsRoute.Skills)
             SidebarDestination.Threads -> nav.selectTab(Tab.Sessions)
           }
@@ -576,6 +579,18 @@ fun ShellScreen(
                   SettingsShellScreen(
                     viewModel = viewModel,
                     route = nav.settingsRoute,
+                    rootTab = SettingsRootTab.valueOf(settingsRootTabName),
+                    onSelectRootTab = { settingsRootTabName = it.name },
+                    gatewayDetailPath = gatewayDetailPath,
+                    gatewayDetailTitle = gatewayDetailTitle,
+                    onOpenGatewayDetail = { path, title ->
+                      gatewayDetailPath = path
+                      gatewayDetailTitle = title
+                    },
+                    onCloseGatewayDetail = {
+                      gatewayDetailPath = null
+                      gatewayDetailTitle = null
+                    },
                     showSidebarButton = !permanentSidebar,
                     onOpenSidebar = openSidebar,
                     onRouteChange = nav::openSettingsRouteFromHome,
@@ -1754,6 +1769,12 @@ private fun RecentSessionRowContent(
 private fun SettingsShellScreen(
   viewModel: MainViewModel,
   route: SettingsRoute,
+  rootTab: SettingsRootTab,
+  onSelectRootTab: (SettingsRootTab) -> Unit,
+  gatewayDetailPath: String?,
+  gatewayDetailTitle: String?,
+  onOpenGatewayDetail: (String, String) -> Unit,
+  onCloseGatewayDetail: () -> Unit,
   showSidebarButton: Boolean,
   onOpenSidebar: () -> Unit,
   onRouteChange: (SettingsRoute) -> Unit,
@@ -1770,7 +1791,6 @@ private fun SettingsShellScreen(
       viewModel.refreshModelCatalog()
       viewModel.refreshProviderModels()
       viewModel.refreshCronJobs()
-      viewModel.refreshUsage()
       viewModel.refreshSkills()
       viewModel.refreshSkillWorkshopProposals()
       viewModel.refreshNodesDevices()
@@ -1797,8 +1817,14 @@ private fun SettingsShellScreen(
     label = "settings route",
   ) { targetRoute ->
     if (targetRoute == SettingsRoute.Home) {
-      SettingsHomeScreen(
+      SettingsRootTabsScreen(
         viewModel = viewModel,
+        selectedTab = rootTab,
+        onSelectTab = onSelectRootTab,
+        gatewayDetailPath = gatewayDetailPath,
+        gatewayDetailTitle = gatewayDetailTitle,
+        onOpenGatewayDetail = onOpenGatewayDetail,
+        onCloseGatewayDetail = onCloseGatewayDetail,
         showSidebarButton = showSidebarButton,
         onOpenSidebar = onOpenSidebar,
         onRouteChange = onRouteChange,
@@ -1812,13 +1838,12 @@ private fun SettingsShellScreen(
 }
 
 @Composable
-private fun SettingsHomeScreen(
+internal fun SettingsHomeContent(
   viewModel: MainViewModel,
-  showSidebarButton: Boolean,
-  onOpenSidebar: () -> Unit,
   onRouteChange: (SettingsRoute) -> Unit,
   onOpenCommand: () -> Unit,
   listState: LazyListState,
+  contentTopPadding: Dp,
 ) {
   val gatewayProfileState by viewModel.gatewayProfile.collectAsState()
   val gatewayProfile = (gatewayProfileState as? GatewayProfileState.Ready)?.profile
@@ -1839,8 +1864,6 @@ private fun SettingsHomeScreen(
   val approvalInbox by viewModel.execApprovalInbox.collectAsState()
   val pendingToolCalls by viewModel.chatPendingToolCalls.collectAsState()
   val cronStatus by viewModel.cronStatus.collectAsState()
-  val usageState by viewModel.usageState.collectAsState()
-  val usageSummary = usageState.summary
   val skillsState by viewModel.skillsState.collectAsState()
   val skillsSummary = skillsState.summary
   val skillWorkshopSummary by viewModel.skillWorkshopSummary.collectAsState()
@@ -1859,90 +1882,19 @@ private fun SettingsHomeScreen(
 
   val appLanguage = currentAppLanguage()
 
-  val darkTheme = ClawTheme.colors.canvas.luminance() < 0.5f
-  val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  val topBarHeight = statusBarHeight + ClawTopBarContentHeight
-  val topBackdrop = rememberClawBackdrop()
-  // The big Settings title scrolls away; the small centered title fades in as
-  // it passes under the bar, HyperOS style.
-  val scrollProgress by
-    remember(listState) {
-      derivedStateOf {
-        if (listState.firstVisibleItemIndex > 0) {
-          1f
-        } else {
-          val headerSize =
-            listState.layoutInfo.visibleItemsInfo
-              .firstOrNull { it.index == 0 }
-              ?.size ?: 1
-          (listState.firstVisibleItemScrollOffset / (headerSize * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-        }
-      }
-    }
-  // Cross-fade: the large Settings title is gone by the time the top-bar title
-  // finishes fading in, so the two never read as duplicates mid-scroll.
-  val bigTitleAlphaState =
-    remember(listState) {
-      derivedStateOf {
-        val progress =
-          if (listState.firstVisibleItemIndex > 0) {
-            1f
-          } else {
-            val headerSize =
-              listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index == 0 }
-                ?.size ?: 1
-            (listState.firstVisibleItemScrollOffset / (headerSize * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-          }
-        (1f - progress / 0.5f).coerceIn(0f, 1f)
-      }
-    }
-  val chromeOffsetThreshold = with(LocalDensity.current) { 8.dp.toPx() }
-  val chromeShown by
-    remember(listState, chromeOffsetThreshold) {
-      derivedStateOf {
-        listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > chromeOffsetThreshold
-      }
-    }
-  val chromeAlpha by
-    animateFloatAsState(
-      targetValue = if (chromeShown) 1f else 0f,
-      animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
-      label = "settingsTopChrome",
-    )
-  val topTitleAlpha by
-    animateFloatAsState(
-      targetValue = if (scrollProgress > 0.42f) 1f else 0f,
-      animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
-      label = "settingsTopTitle",
-    )
-
-  Box(modifier = Modifier.fillMaxSize()) {
-    Box(modifier = Modifier.fillMaxSize().layerBackdrop(topBackdrop).background(ClawTheme.colors.canvas)) {
-      ClawScaffold(
-        containerColor = Color.Transparent,
-        contentPadding = PaddingValues(start = 16.dp, top = 0.dp, end = 16.dp, bottom = 4.dp),
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-      ) {
-        LazyColumn(
-          state = listState,
-          modifier = Modifier.fillMaxSize(),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-          contentPadding = PaddingValues(top = topBarHeight, bottom = 8.dp),
-        ) {
+  ClawScaffold(
+    containerColor = Color.Transparent,
+    contentPadding = PaddingValues(start = 16.dp, top = 0.dp, end = 16.dp, bottom = 4.dp),
+    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+  ) {
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+      contentPadding = PaddingValues(top = contentTopPadding, bottom = 8.dp),
+    ) {
           item {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-              verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-              Text(
-                text = nativeString("Settings"),
-                style = ClawTheme.type.display.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold),
-                color = ClawTheme.colors.text,
-                modifier = Modifier.graphicsLayer { alpha = bigTitleAlphaState.value },
-              )
-              SettingsSearchPill(onClick = onOpenCommand)
-            }
+            SettingsSearchPill(onClick = onOpenCommand)
           }
 
           item {
@@ -2013,14 +1965,6 @@ private fun SettingsHomeScreen(
               skillWorkshopSummary.proposals.isEmpty() -> "无"
               else -> "${skillWorkshopSummary.proposals.size} 项"
             }
-          val usageShort =
-            when {
-              usageState.errorText != null -> "异常"
-              usageSummary == null -> "—"
-              usageSummary.providers.isEmpty() -> "无数据"
-              else -> "${usageSummary.providers.size} 家"
-            }
-
           val settingsRows =
             listOf(
               SettingsRow(
@@ -2074,7 +2018,7 @@ private fun SettingsHomeScreen(
                 ),
                 status = if (cronStatus.jobs > 0) cronStatus.enabled else null,
               ),
-              SettingsRow(SettingsRoute.Usage, verbatimText(usageShort), status = if (usageState.errorText != null) false else true.takeIf { usageSummary?.providers?.isNotEmpty() == true }),
+              SettingsRow(SettingsRoute.Usage, verbatimText(""), status = isConnected),
               SettingsRow(SettingsRoute.Share, verbatimText("")),
               SettingsRow(SettingsRoute.Skills, verbatimText(skillsShort), status = if (skillsState.errorText != null) false else skillsSummary?.skills?.let(::skillsStatus)),
               SettingsRow(
@@ -2156,46 +2100,6 @@ private fun SettingsHomeScreen(
               textAlign = TextAlign.Center,
             )
           }
-        }
-      }
-    }
-    Box(
-      modifier = Modifier.fillMaxWidth().height(topBarHeight).clawBackdropTopBar(topBackdrop),
-    ) {
-      if (showSidebarButton) {
-        SettingsTopBarMenuButton(
-          chromeAlpha = chromeAlpha,
-          backdrop = topBackdrop,
-          onClick = onOpenSidebar,
-          modifier =
-            Modifier
-              .align(Alignment.TopStart)
-              .padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = 16.dp)
-              .testTag("sidebar-open-settings"),
-        )
-      }
-      Box(
-        modifier =
-          Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = statusBarHeight)
-            .height(ClawTopBarContentHeight)
-            .fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = nativeString("Settings"),
-          style = ClawTheme.type.title.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
-          color = ClawTheme.colors.text,
-          modifier =
-            Modifier.graphicsLayer {
-              alpha = topTitleAlpha
-              translationY = (1f - topTitleAlpha) * 8.dp.toPx()
-            },
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
     }
   }
 }
@@ -2220,13 +2124,6 @@ private fun cronJobsSummary(count: Int): String =
 private fun <T> GatewaySummaryState<T>.summaryText(format: (T) -> String): NativeText =
   errorText ?: summary?.let { verbatimText(format(it)) }
     ?: if (refreshing) nativeText("Refreshing") else nativeText("Load from gateway")
-
-private fun usageSummaryText(count: Int): String =
-  when (count) {
-    0 -> nativeString("No provider usage")
-    1 -> nativeString("1 provider")
-    else -> nativeString("\$count providers", count)
-  }
 
 /** Reports how many gateway skills are enabled, eligible, and dependency-complete. */
 private fun skillsSummaryText(skills: List<GatewaySkillSummary>): String {
@@ -2414,30 +2311,6 @@ private fun SettingsHomeCard(
     color = ClawTheme.colors.surface,
   ) {
     Column(modifier = Modifier.padding(contentPadding), content = content)
-  }
-}
-
-/** 42dp glass disc that stays on top of the blur bar; chrome fades in on scroll. */
-@Composable
-private fun SettingsTopBarMenuButton(
-  chromeAlpha: Float,
-  backdrop: Backdrop,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  ClawGlassTopBarButton(
-    contentDescription = nativeString("Show Sidebar"),
-    chromeAlpha = chromeAlpha,
-    backdrop = backdrop,
-    onClick = onClick,
-    modifier = modifier,
-  ) {
-    Icon(
-      imageVector = Icons.Default.Menu,
-      contentDescription = null,
-      modifier = Modifier.size(22.dp),
-      tint = ClawTheme.colors.text,
-    )
   }
 }
 

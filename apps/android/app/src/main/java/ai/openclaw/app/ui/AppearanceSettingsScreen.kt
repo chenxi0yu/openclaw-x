@@ -11,6 +11,7 @@ import ai.openclaw.app.currentAppLanguage
 import ai.openclaw.app.currentSystemLanguageTag
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.setAppLanguage
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawMorphMenuOverlay
@@ -18,6 +19,9 @@ import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
 import ai.openclaw.app.ui.design.ClawTopBarContentHeight
+import ai.openclaw.app.ui.design.clawTopBarLargeTitleStyle
+import ai.openclaw.app.ui.design.clawTopBarMetrics
+import ai.openclaw.app.ui.design.clawTopBarTitleStyle
 import ai.openclaw.app.ui.design.MAX_APP_TEXT_SCALE
 import ai.openclaw.app.ui.design.MIN_APP_TEXT_SCALE
 import ai.openclaw.app.ui.design.MiuixGroup
@@ -185,6 +189,7 @@ private fun AppearanceOverviewScreen(
     )
   val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val topBarHeight = statusBarHeight + ClawTopBarContentHeight
+  val topBarMetrics = clawTopBarMetrics()
 
   fun chooseMode(mode: AppearanceThemeMode) {
     viewModel.setAppearanceThemeMode(mode)
@@ -216,16 +221,15 @@ private fun AppearanceOverviewScreen(
         ) {
           Text(
             text = "外观",
-            style =
-              ClawTheme.type.display.copy(
-                fontSize = 30.sp,
-                lineHeight = 36.sp,
-                fontWeight = FontWeight.SemiBold,
-              ),
+            style = clawTopBarLargeTitleStyle(),
             color = ClawTheme.colors.text,
             modifier =
               Modifier
-                .padding(start = 4.dp, top = 8.dp, bottom = 18.dp)
+                .padding(
+                  start = (topBarMetrics.largeTitleInset - 14.dp).coerceAtLeast(0.dp),
+                  top = 8.dp,
+                  bottom = 18.dp,
+                )
                 .graphicsLayer {
                   alpha = (1f - scrollProgress / 0.6f).coerceIn(0f, 1f)
                   translationY = -scrollProgress * 14.dp.toPx()
@@ -417,14 +421,9 @@ private fun AppearanceOverviewScreen(
         modifier =
           Modifier
             .align(Alignment.TopStart)
-            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = ClawTheme.spacing.sm),
+            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = topBarMetrics.buttonInset),
       ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-          contentDescription = null,
-          modifier = Modifier.size(22.dp),
-          tint = ClawTheme.colors.text,
-        )
+        ClawTopBarBackIcon(tint = ClawTheme.colors.text)
       }
       Box(
         modifier =
@@ -437,7 +436,7 @@ private fun AppearanceOverviewScreen(
       ) {
         Text(
           text = "外观",
-          style = ClawTheme.type.title.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+          style = clawTopBarTitleStyle(),
           color = ClawTheme.colors.text,
           modifier =
             Modifier.graphicsLayer {

@@ -8,6 +8,7 @@ import ai.openclaw.app.inboxNotificationTimeLabel
 import ai.openclaw.app.ui.chat.PlacementSheetFrame
 import ai.openclaw.app.ui.design.ClawPlainIconButton
 import ai.openclaw.app.ui.design.ClawScaffold
+import ai.openclaw.app.ui.design.ClawSlidingTabs
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.clawPressDrag
 import ai.openclaw.app.ui.design.rememberClawHaptics
@@ -18,7 +19,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,15 +36,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -147,6 +144,11 @@ internal fun InboxSheetHost(
   onDelete: (String) -> Unit,
 ) {
   var dismissSignal by remember { mutableIntStateOf(0) }
+  var tab by rememberSaveable { mutableStateOf(InboxTab.Gateway) }
+  // Opening the sheet (or a new arrival while it is open) clears the red dot.
+  LaunchedEffect(notifications.firstOrNull()?.id) {
+    if (notifications.any { !it.read }) onMarkRead()
+  }
 
   fun open(target: InboxTarget) {
     dismissSignal += 1
@@ -167,13 +169,11 @@ internal fun InboxSheetHost(
     actionIcon = null,
     actionDescription = null,
     onAction = null,
+    pinnedHeight = 52.dp,
+    pinnedContent = {
+      InboxTabBar(selected = tab, onSelect = { tab = it })
+    },
   ) {
-    var tab by rememberSaveable { mutableStateOf(InboxTab.Gateway) }
-    // Opening the sheet (or a new arrival while it is open) clears the red dot.
-    LaunchedEffect(notifications.firstOrNull()?.id) {
-      if (notifications.any { !it.read }) onMarkRead()
-    }
-    InboxTabBar(selected = tab, onSelect = { tab = it })
     AnimatedContent(
       targetState = tab,
       transitionSpec = {
@@ -239,62 +239,28 @@ private fun InboxTabBar(
   selected: InboxTab,
   onSelect: (InboxTab) -> Unit,
 ) {
-  val colors = ClawTheme.colors
-  val haptics = rememberClawHaptics()
-  BoxWithConstraints(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .height(42.dp)
-        .clip(RoundedCornerShape(percent = 50))
-        .background(colors.surface),
-  ) {
-    val thumbWidth = (maxWidth - 8.dp) / 2
-    val thumbOffset by
-      animateDpAsState(
-        targetValue = if (selected == InboxTab.Gateway) 4.dp else 4.dp + thumbWidth,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "inboxTabThumb",
-      )
-    Box(
-      modifier =
-        Modifier
-          .offset(x = thumbOffset, y = 4.dp)
-          .width(thumbWidth)
-          .height(34.dp)
-          .clip(RoundedCornerShape(percent = 50))
-          // 半透明滑块：底下白色的轨道微微透上来
-          .background(colors.text.copy(alpha = 0.075f)),
-    )
-    Row(modifier = Modifier.fillMaxSize()) {
-      InboxTab.entries.forEach { tab ->
-        Box(
-          modifier =
-            Modifier
-              .weight(1f)
-              .fillMaxHeight()
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-              ) {
-                haptics.tap()
-                onSelect(tab)
-              },
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = tab.label,
-            style =
-              ClawTheme.type.body.copy(
-                fontSize = 14.sp,
-                fontWeight = if (selected == tab) FontWeight.SemiBold else FontWeight.Medium,
-              ),
-            color = if (selected == tab) colors.text else colors.textMuted,
-          )
-        }
-      }
+  val scrollState = ai.openclaw.app.ui.chat.LocalPlacementSheetScrollState.current
+  val threshold = with(LocalDensity.current) { 8.dp.toPx() }
+  val scrolled by
+    remember(scrollState, threshold) {
+      androidx.compose.runtime.derivedStateOf { (scrollState?.value ?: 0) > threshold }
     }
-  }
+  val glassAlpha by
+    androidx.compose.animation.core.animateFloatAsState(
+      targetValue = if (scrolled) 1f else 0f,
+      animationSpec =
+        androidx.compose.animation.core.spring(
+          dampingRatio = 1f,
+          stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
+      label = "inboxTabChrome",
+    )
+  ClawSlidingTabs(
+    options = InboxTab.entries.map(InboxTab::label),
+    selectedIndex = selected.ordinal,
+    onSelect = { index -> onSelect(InboxTab.entries[index]) },
+    glassAlpha = glassAlpha,
+  )
 }
 
 @Composable

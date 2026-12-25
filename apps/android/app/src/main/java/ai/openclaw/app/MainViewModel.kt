@@ -586,9 +586,9 @@ class MainViewModel private constructor(
   val cronErrorText: StateFlow<String?> = runtimeState(initial = null) { it.cronErrorText }
   val cronJobDetailState: StateFlow<GatewayCronJobDetailState> = runtimeState(initial = GatewayCronJobDetailState.Idle) { it.cronJobDetailState }
   val cronRunHistoryState: StateFlow<GatewayCronRunHistoryState> = runtimeState(initial = GatewayCronRunHistoryState.Idle) { it.cronRunHistoryState }
+  val cronAllRunsState: StateFlow<GatewayCronAllRunsState> = runtimeState(initial = GatewayCronAllRunsState()) { it.cronAllRunsState }
   val cronActionState: StateFlow<GatewayCronActionState> = runtimeState(initial = GatewayCronActionState.Idle) { it.cronActionState }
   val pendingCronRunJobIds: StateFlow<Set<String>> = runtimeState(initial = emptySet()) { it.pendingCronRunJobIds }
-  internal val usageState = runtimeState(initial = GatewaySummaryState<GatewayUsageSummary>()) { it.usageState }
   internal val skillsState = runtimeState(initial = GatewaySummaryState<GatewaySkillsSummary>()) { it.skillsState }
   val clawHubSkillMethodsAvailable: StateFlow<Boolean> =
     runtimeState(initial = false) { it.clawHubSkillMethodsAvailable }
@@ -1693,6 +1693,8 @@ class MainViewModel private constructor(
 
   internal suspend fun deleteChatShare(id: String): SessionShareDeleteOutcome = ensureRuntime().deleteSessionShare(id)
 
+  internal suspend fun loadUsageReport(query: UsageReportQuery): UsageReportOutcome = ensureRuntime().loadUsageReport(query)
+
   /** Whether the gateway rides a trusted reverse proxy (custom forward headers configured). */
   internal fun gatewayProxyConfigured(stableId: String?): Boolean = stableId != null && prefs.loadGatewayCustomHeaders(stableId).isNotEmpty()
 
@@ -1714,6 +1716,10 @@ class MainViewModel private constructor(
 
   fun refreshCronJobs() {
     ensureRuntime().refreshCronJobs()
+  }
+
+  fun refreshAllCronRunHistory() {
+    ensureRuntime().refreshAllCronRunHistory()
   }
 
   fun loadCronJobDetail(id: String) {
@@ -1752,10 +1758,6 @@ class MainViewModel private constructor(
 
   fun deleteCronJob(id: String) {
     ensureRuntime().deleteCronJob(id)
-  }
-
-  fun refreshUsage() {
-    ensureRuntime().refreshUsage()
   }
 
   fun refreshSkills() {

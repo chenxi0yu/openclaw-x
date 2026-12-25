@@ -41,6 +41,8 @@ class SidebarShellLogicTest {
         SidebarDestination.Home,
         SidebarDestination.Settings,
         SidebarDestination.Work,
+        SidebarDestination.Usage,
+        SidebarDestination.Automation,
         SidebarDestination.Skills,
       ),
       orderedSidebarDestinations(listOf("threads", "home", "threads", "unknown")),
@@ -49,14 +51,14 @@ class SidebarShellLogicTest {
 
   @Test
   fun reorderMovesOnePositionAndKeepsCanonicalDestinations() {
-    val initial = listOf("settings", "work", "home", "skills", "threads")
+    val initial = listOf("settings", "work", "home", "usage", "automation", "skills", "threads")
 
     assertEquals(
-      listOf("work", "settings", "home", "skills", "threads"),
+      listOf("work", "settings", "home", "usage", "automation", "skills", "threads"),
       moveSidebarDestination(initial, destinationId = "work", direction = -1),
     )
     assertEquals(
-      listOf("settings", "home", "work", "skills", "threads"),
+      listOf("settings", "home", "work", "usage", "automation", "skills", "threads"),
       moveSidebarDestination(initial, destinationId = "work", direction = 1),
     )
     assertEquals(

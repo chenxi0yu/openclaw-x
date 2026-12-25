@@ -5,8 +5,6 @@ import ai.openclaw.app.GatewayConnectionProblem
 import ai.openclaw.app.GatewayCronJobSummary
 import ai.openclaw.app.GatewayExecApprovalSummary
 import ai.openclaw.app.GatewayNodeCapabilityApproval
-import ai.openclaw.app.GatewayUsageProviderSummary
-import ai.openclaw.app.GatewayUsageWindowSummary
 import ai.openclaw.app.LocationMode
 import ai.openclaw.app.appearanceAccentPalette
 import ai.openclaw.app.gateway.GatewayEndpoint
@@ -318,37 +316,11 @@ class SettingsScreensTest {
   }
 
   @Test
-  fun usageAndCronSummariesLocalizeOnlyControlledWords() {
-    val provider =
-      GatewayUsageProviderSummary(
-        displayName = "Provider",
-        plan = "Team Plan",
-        error = null,
-        windows =
-          listOf(
-            GatewayUsageWindowSummary(
-              label = "Custom Window",
-              usedPercent = 25.0,
-              resetAtMs = null,
-            ),
-          ),
-      )
-
-    assertEquals("Team Plan · 75% left Custom Window", usageProviderSubtitle(provider))
-    assertEquals("provider error", usageProviderSubtitle(provider.copy(error = "provider error")))
-    assertEquals("Never", formatUsageUpdated(updatedAtMs = null, nowMs = 60_000))
-    assertEquals("Now", formatUsageUpdated(updatedAtMs = 59_999, nowMs = 60_000))
+  fun cronSummariesLocalizeOnlyControlledWords() {
     assertEquals("None", formatCronWake(timeMs = null, nowMs = 60_000))
     assertEquals("Due", formatCronWake(timeMs = 60_000, nowMs = 60_000))
     assertEquals("Soon", formatCronWake(timeMs = 60_001, nowMs = 60_000))
     assertEquals("None", formatCronTimestamp(null))
-  }
-
-  @Test
-  fun usageRefreshStaysVisibleBetweenIncompleteRetries() {
-    assertTrue(usageRefreshVisible(requestRefreshing = true, summaryRefreshing = false))
-    assertTrue(usageRefreshVisible(requestRefreshing = false, summaryRefreshing = true))
-    assertFalse(usageRefreshVisible(requestRefreshing = false, summaryRefreshing = false))
   }
 
   @Test

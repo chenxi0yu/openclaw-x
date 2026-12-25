@@ -9,6 +9,8 @@ import ai.openclaw.app.ui.design.LocalClawMorphMenuHost
 import ai.openclaw.app.ui.design.agentAvatarSource
 import ai.openclaw.app.ui.design.clawMorphTrigger
 import ai.openclaw.app.ui.design.clawPressDrag
+import ai.openclaw.app.ui.design.drawClawSoftPillShadow
+import androidx.compose.ui.draw.drawBehind
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import ai.openclaw.app.ui.design.rememberClawPressDrag
 import androidx.compose.foundation.background
@@ -102,6 +104,7 @@ internal fun AgentPicker(
           // row paddings and icon widths below); shorter names keep a short pill.
           .widthIn(max = 156.dp)
           .height(SidebarControlHeight)
+          .then(if (backdrop != null) Modifier.drawBehind { drawClawSoftPillShadow(chromeAlpha) } else Modifier)
           .clickable(
             interactionSource = interaction,
             indication = null,
@@ -128,7 +131,7 @@ internal fun AgentPicker(
           modifier =
             Modifier
               .matchParentSize()
-              .graphicsLayer { applyClawGlassCapsuleShadow(chromeAlpha, capsule, dark) }
+              .graphicsLayer { alpha = chromeAlpha }
               .clip(capsule)
               .clawSidebarFrostedGlass(backdrop, dark, capsule),
         )

@@ -90,6 +90,12 @@ class ShellScreenLogicTest {
 
     nav.openSettingsRoute(SettingsRoute.Skills)
     assertEquals(SidebarDestination.Skills, shellSidebarDestination(nav, homeActive = true))
+
+    nav.openSettingsRoute(SettingsRoute.Usage)
+    assertEquals(SidebarDestination.Usage, shellSidebarDestination(nav, homeActive = true))
+
+    nav.openSettingsRoute(SettingsRoute.CronJobs)
+    assertEquals(SidebarDestination.Automation, shellSidebarDestination(nav, homeActive = true))
   }
 
   @Test

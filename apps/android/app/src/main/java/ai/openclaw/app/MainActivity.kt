@@ -10,6 +10,7 @@ import ai.openclaw.app.ui.design.ProvideAppTextScale
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -71,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     window.isNavigationBarContrastEnforced = false
     permissionRequester.attach(this)
     if (BuildConfig.DEBUG) {
+      WebView.setWebContentsDebuggingEnabled(true)
       screenshotScene = parseAndroidScreenshotModeIntent(intent)
       if (screenshotScene != null) hideScreenshotModeStatusBar()
     }

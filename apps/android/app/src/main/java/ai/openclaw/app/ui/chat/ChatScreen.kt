@@ -73,6 +73,8 @@ import ai.openclaw.app.ui.design.ClawCircularIconButton
 import ai.openclaw.app.ui.design.ClawGlassMenu
 import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawGlassSurface
+import ai.openclaw.app.ui.design.ClawGlassTopBarButton
+import ai.openclaw.app.ui.design.ClawTopBarMenuIcon
 import ai.openclaw.app.ui.design.ClawJumpToLatestButton
 import ai.openclaw.app.ui.design.ClawListItem
 import ai.openclaw.app.ui.design.ClawLoadingState
@@ -2065,13 +2067,14 @@ private fun ChatHeader(
               alpha = if (sidebarAttention) attentionAlpha.value else 1f
             },
         ) {
-          ClawCircularIconButton(
-            icon = Icons.Default.Menu,
+          ClawGlassTopBarButton(
             contentDescription = nativeString("Show Sidebar"),
-            onClick = onOpenSidebar,
-            hazeState = hazeState,
+            chromeAlpha = 1f,
             backdrop = backdrop,
-          )
+            onClick = onOpenSidebar,
+          ) {
+            ClawTopBarMenuIcon(tint = ClawTheme.colors.text)
+          }
         }
       }
     }

@@ -45,7 +45,7 @@ internal enum class SettingsRoute(
   ProvidersModels(nativeText("Providers & Models"), Icons.Outlined.Inventory2, SettingsCategory.AgentsAutomation),
   Approvals(nativeText("Approvals"), Icons.Default.Lock, SettingsCategory.AgentsAutomation),
   CronJobs(nativeText("Automations"), Icons.Outlined.AccessTime, SettingsCategory.AgentsAutomation),
-  Usage(nativeText("Usage"), Icons.Default.Storage, SettingsCategory.AgentsAutomation),
+  Usage(verbatimText("用量"), Icons.Default.Storage, SettingsCategory.AgentsAutomation),
   Share(nativeText("Share"), Icons.Default.Share, SettingsCategory.AgentsAutomation),
   Skills(nativeText("Skills"), Icons.Default.Settings, SettingsCategory.AgentsAutomation),
   SkillWorkshop(nativeText("Skill Workshop"), Icons.Default.Settings, SettingsCategory.AgentsAutomation),

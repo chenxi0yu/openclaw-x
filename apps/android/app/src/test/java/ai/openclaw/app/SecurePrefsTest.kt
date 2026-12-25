@@ -119,7 +119,7 @@ class SecurePrefsTest {
 
     prefs.setSidebarPageOrder(listOf("threads", "home", "threads", "unknown"))
 
-    val expected = listOf("threads", "home", "settings", "work", "skills")
+    val expected = listOf("threads", "home", "settings", "work", "usage", "automation", "skills")
     assertEquals(expected, prefs.sidebarPageOrder.value)
     assertEquals(expected, testPrefs(context).sidebarPageOrder.value)
     assertEquals(
@@ -152,6 +152,32 @@ class SecurePrefsTest {
       sanitizeSidebarVisiblePages(listOf("threads")),
     )
     assertEquals(defaultSidebarVisiblePages, sanitizeSidebarVisiblePages(listOf("unknown")))
+  }
+
+  @Test
+  fun usageSidebarPageJoinsExistingVisiblePagesOnceAndStaysHideable() {
+    val context = RuntimeEnvironment.getApplication()
+    val plainPrefs = context.getSharedPreferences("openclaw.node", Context.MODE_PRIVATE)
+    plainPrefs
+      .edit()
+      .clear()
+      .putString("sidebar.visiblePages", "[\"settings\",\"work\",\"home\",\"skills\",\"threads\"]")
+      .commit()
+
+    val prefs = testPrefs(context)
+
+    assertEquals(
+      listOf("settings", "work", "home", "usage", "automation", "skills", "threads"),
+      prefs.sidebarVisiblePages.value,
+    )
+
+    // Hiding Usage after the one-time join must stick across restarts.
+    prefs.setSidebarVisiblePages(listOf("settings", "work", "home", "skills", "threads"))
+    val restored = testPrefs(context)
+    assertEquals(
+      listOf("settings", "work", "home", "skills", "threads"),
+      restored.sidebarVisiblePages.value,
+    )
   }
 
   @Test

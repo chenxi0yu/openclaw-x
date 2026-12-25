@@ -65,8 +65,11 @@ class NodeForegroundService : Service() {
   }
 
   private fun observeRuntime(startId: Int) {
+    // Every startService/resume command lands here; restarting the collector
+    // cancels and re-emits the current notification row (on Xiaomi that repaints
+    // the super island twice). Keep one collector alive while the service lives.
+    if (notificationJob?.isActive == true) return
     val app = application as NodeApp
-    notificationJob?.cancel()
     notificationJob =
       scope.launch {
         val runtime =
@@ -129,6 +132,7 @@ class NodeForegroundService : Service() {
       ensureChannelForLocaleRevision(update.localeRevision)
       val state = update.state
       voiceCaptureMode = state.mode
+      requestedVoiceCaptureMode = state.mode
       val captureSuffix =
         voiceNotificationSuffix(
           mode = state.mode,
@@ -230,29 +234,35 @@ class NodeForegroundService : Service() {
       }
 
       ACTION_SET_VOICE_CAPTURE_MODE -> {
-        voiceCaptureMode = intent.getStringExtra(EXTRA_VOICE_CAPTURE_MODE).toVoiceCaptureMode()
-        // A voice-mode transition must never clobber the run live-update row:
-        // the collector dedups unchanged phases and would not repaint over a
-        // transient status, leaving e.g. a bare "Connected" row stuck in its
-        // place while a run streams.
-        lastLiveRunPhase = null
-        val runPhase = latestRunPhase
-        postForegroundNotification(
-          notification =
-            if (runPhase != null) {
-              buildAgentRunNotification(this, runPhase)
-            } else {
-              buildNotification(
-                title = nativeString("OpenClaw Node"),
-                text =
-                  if (voiceCaptureMode == VoiceCaptureMode.TalkMode) {
-                    nativeString("Talk mode active")
-                  } else {
-                    nativeString("Connected")
-                  },
-              )
-            },
-        )
+        val nextMode = intent.getStringExtra(EXTRA_VOICE_CAPTURE_MODE).toVoiceCaptureMode()
+        val modeChanged = nextMode != voiceCaptureMode
+        voiceCaptureMode = nextMode
+        requestedVoiceCaptureMode = nextMode
+        if (modeChanged) {
+          // A voice-mode transition must never clobber the run live-update row:
+          // the collector dedups unchanged phases and would not repaint over a
+          // transient status, leaving e.g. a bare "Connected" row stuck in its
+          // place while a run streams. Unchanged duplicate commands skip the
+          // whole repaint instead of resetting the run phase.
+          lastLiveRunPhase = null
+          val runPhase = latestRunPhase
+          postForegroundNotification(
+            notification =
+              if (runPhase != null) {
+                buildAgentRunNotification(this, runPhase)
+              } else {
+                buildNotification(
+                  title = nativeString("OpenClaw Node"),
+                  text =
+                    if (voiceCaptureMode == VoiceCaptureMode.TalkMode) {
+                      nativeString("Talk mode active")
+                    } else {
+                      nativeString("Connected")
+                    },
+                )
+              },
+          )
+        }
       }
     }
     if (!app.nodeServiceStartAllowed) {
@@ -282,6 +292,7 @@ class NodeForegroundService : Service() {
 
   override fun onDestroy() {
     running = false
+    requestedVoiceCaptureMode = VoiceCaptureMode.Off
     scope.cancel()
     super.onDestroy()
   }
@@ -387,6 +398,11 @@ class NodeForegroundService : Service() {
     // Same-process service presence: a stopped service has no notification to update.
     @Volatile private var running = false
 
+    // Last mode forwarded to the service; duplicate requests (notably the
+    // unconditional Off sent when the app backgrounds) must not bounce through
+    // onStartCommand and repaint the run notification.
+    @Volatile private var requestedVoiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.Off
+
     fun start(context: Context) {
       if (!(context.applicationContext as NodeApp).nodeServiceStartAllowed) return
       val intent = Intent(context, NodeForegroundService::class.java)
@@ -419,6 +435,7 @@ class NodeForegroundService : Service() {
       // starting it from the deferred onStop of a frozen background process is illegal
       // (BackgroundServiceStartNotAllowedException escapes the activity lifecycle).
       if (mode == VoiceCaptureMode.Off && !running) return
+      if (mode == requestedVoiceCaptureMode) return
       val intent =
         Intent(context, NodeForegroundService::class.java)
           .setAction(ACTION_SET_VOICE_CAPTURE_MODE)
@@ -430,6 +447,7 @@ class NodeForegroundService : Service() {
         } else {
           context.startService(intent)
         }
+        requestedVoiceCaptureMode = mode
       } catch (err: ServiceStartNotAllowedException) {
         // The runtime already owns the new mode; a refused start only skips a
         // notification repaint that the next service run re-derives from the flow.

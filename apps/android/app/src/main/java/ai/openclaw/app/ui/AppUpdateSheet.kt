@@ -2,6 +2,7 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.ui.chat.ChatMarkdown
 import ai.openclaw.app.ui.chat.chainRevealBlur
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.clawBackdropTopBar
@@ -214,15 +215,14 @@ internal fun AppUpdateSheet(
         modifier =
           Modifier
             .fillMaxWidth()
-            .fillMaxHeight(UPDATE_SHEET_HEIGHT)
-            .clip(sheetShape)
-            .background(colors.canvas),
+            .fillMaxHeight(UPDATE_SHEET_HEIGHT),
       ) {
         // Page layer: the header bar samples this, and the face fades in blurred.
         Box(
           modifier =
             Modifier
               .fillMaxSize()
+              .clip(sheetShape)
               .layerBackdrop(backdrop)
               .background(
                 Brush.verticalGradient(
@@ -295,7 +295,17 @@ internal fun AppUpdateSheet(
               .align(Alignment.TopCenter)
               .fillMaxWidth()
               .height(UpdateSheetHeaderHeight)
+              .clip(sheetShape)
               .clawBackdropTopBar(backdrop),
+        )
+        // Header controls stay outside the rounded sheet clip so the glass disc
+        // keeps its full drop shadow instead of having it cut off at the corner.
+        Box(
+          modifier =
+            Modifier
+              .align(Alignment.TopCenter)
+              .fillMaxWidth()
+              .height(UpdateSheetHeaderHeight),
         ) {
           Box(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -322,12 +332,7 @@ internal fun AppUpdateSheet(
                 .padding(top = 12.dp, start = 12.dp)
                 .graphicsLayer { alpha = if (downloadLocked) 0.35f else 1f },
           ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = null,
-              modifier = Modifier.size(22.dp),
-              tint = colors.text,
-            )
+            ClawTopBarBackIcon(tint = colors.text)
           }
         }
 

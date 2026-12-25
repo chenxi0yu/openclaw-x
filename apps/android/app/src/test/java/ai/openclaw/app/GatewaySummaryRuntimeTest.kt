@@ -1,7 +1,6 @@
 package ai.openclaw.app
 
 import ai.openclaw.app.gateway.GatewayEndpoint
-import ai.openclaw.app.ui.usageRefreshVisible
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -24,7 +23,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.lang.reflect.Field
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -55,7 +53,6 @@ class GatewaySummaryRuntimeTest {
         runtime.skillsState.value,
         runtime.dreamingState.value,
         runtime.healthLogsState.value,
-        runtime.usageState.value,
       )
 
     summaries.forEach { assertNull("an unrequested summary is not a successful empty response", it.summary) }
@@ -183,88 +180,6 @@ class GatewaySummaryRuntimeTest {
         assertFalse(runtime.channelsState.value.refreshing)
       }
     }
-
-  @Test
-  fun incompleteUsageConvergesOnACompletedPayload() {
-    val runtime = createRuntime()
-    connect(runtime)
-    runtime.usageIncompleteRetryDelayMsForTests = 10L
-    val calls = AtomicInteger()
-    runtime.gatewayDataRequestOverrideForTests = { _, method, _ ->
-      check(method == "usage.status")
-      if (calls.incrementAndGet() == 1) {
-        """{"updatedAt":1,"providers":[],"refreshing":true}"""
-      } else {
-        """{"updatedAt":2,"providers":[{"displayName":"Claude","plan":"Pro","windows":[]}]}"""
-      }
-    }
-
-    runtime.refreshUsage()
-    waitUntil {
-      runtime.usageState.value.summary
-        ?.providers
-        ?.isNotEmpty() == true
-    }
-    assertEquals(2, calls.get())
-    assertFalse(checkNotNull(runtime.usageState.value.summary).refreshing)
-  }
-
-  @Test
-  fun incompleteUsageRetriesStayBounded() {
-    val runtime = createRuntime()
-    connect(runtime)
-    runtime.usageIncompleteRetryDelayMsForTests = 10L
-    val calls = AtomicInteger()
-    runtime.gatewayDataRequestOverrideForTests = { _, _, _ ->
-      calls.incrementAndGet()
-      """{"updatedAt":1,"providers":[],"refreshing":true}"""
-    }
-
-    runtime.refreshUsage()
-    waitUntil { calls.get() == 4 }
-    Thread.sleep(100)
-    assertEquals(4, calls.get())
-    assertFalse(checkNotNull(runtime.usageState.value.summary).refreshing)
-    assertFalse(
-      usageRefreshVisible(
-        requestRefreshing = runtime.usageState.value.refreshing,
-        summaryRefreshing = checkNotNull(runtime.usageState.value.summary).refreshing,
-      ),
-    )
-    // Clearing the marker without this would render "No usage data yet.",
-    // claiming the operator has no providers instead of a failed load.
-    assertNotNull(runtime.usageState.value.errorText)
-  }
-
-  @Test
-  fun aTransientFailurePreservesRowsAndStopsTheRetryChain() {
-    val runtime = createRuntime()
-    connect(runtime)
-    runtime.usageIncompleteRetryDelayMsForTests = 10L
-    val calls = AtomicInteger()
-    runtime.gatewayDataRequestOverrideForTests = { _, _, _ ->
-      if (calls.incrementAndGet() == 1) {
-        """{"updatedAt":1,"providers":[{"displayName":"Claude","plan":"Pro","windows":[]}],"refreshing":true}"""
-      } else {
-        error("usage unavailable")
-      }
-    }
-
-    runtime.refreshUsage()
-    waitUntil {
-      runtime.usageState.value.errorText != null
-    }
-    Thread.sleep(100)
-    assertEquals(2, calls.get())
-    assertEquals(
-      "Claude",
-      checkNotNull(runtime.usageState.value.summary)
-        .providers
-        .single()
-        .displayName,
-    )
-    assertFalse(checkNotNull(runtime.usageState.value.summary).refreshing)
-  }
 
   private fun createRuntime(): NodeRuntime {
     val app = RuntimeEnvironment.getApplication()

@@ -1,0 +1,1584 @@
+/*
+ * OpenClaw Control UI — "openclaw-miuix" settings skin.
+ *
+ * Injected by the Android app into gateway-served Control UI settings pages so
+ * every settings surface (groups, rows, switches, selects, segmented controls,
+ * buttons, inputs, the settings drawer) reads like the app's native Miuix UI.
+ *
+ * The app appends its own `:root { --mx-*: ... }` block after this stylesheet
+ * with the active ClawTheme tokens; the fallback block below mirrors the
+ * built-in Claw dark/light palette so the file also previews in a plain
+ * browser. Every colour flows through `--mx-*` so theme families and accent
+ * picks carry over from the app.
+ *
+ * The stylesheet is injected at document start (before Control UI's own
+ * stylesheets load), so rules use `!important` where Control UI ships the same
+ * property. It only ever applies to the app-hosted settings WebView.
+ */
+
+/* ── 1. Tokens ─────────────────────────────────────────────────────────── */
+
+:root {
+  --mx-font:
+    "MiSans", "MiSans VF", -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans SC",
+    "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", Roboto, sans-serif;
+  --mx-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --mx-canvas: #0e1015;
+  --mx-surface: #161920;
+  --mx-surface-raised: #191c24;
+  --mx-surface-pressed: #1f2330;
+  --mx-accent: #ff5c5c;
+  --mx-accent-soft: rgba(255, 92, 92, 0.12);
+  --mx-accent-border: #d13c3c;
+  --mx-border: #1e2028;
+  --mx-border-strong: #2e3040;
+  --mx-text: #f4f4f5;
+  --mx-text-muted: #bcbcc0;
+  --mx-text-subtle: #8b8b94;
+  --mx-primary: #d13c3c;
+  --mx-primary-text: #ffffff;
+  --mx-secondary: #14b8a6;
+  --mx-success: #22c55e;
+  --mx-warning: #f59e0b;
+  --mx-danger: #f87171;
+  --mx-danger-soft: rgba(248, 113, 113, 0.15);
+  --mx-code-bg: #0a0c10;
+  --mx-code-border: #1e2028;
+
+  /* Miuix geometry. */
+  --mx-radius-group: 20px;
+  --mx-radius-control: 10px;
+  --mx-radius-pill: 999px;
+  --mx-row-x: 16px;
+  --mx-row-y: 12px;
+
+  /* Neutral selection fills derived from text/surface so both modes share one rule. */
+  --mx-segment-track: color-mix(in srgb, var(--mx-text) 7%, var(--mx-surface));
+  --mx-segment-active: color-mix(in srgb, var(--mx-text) 15%, var(--mx-surface));
+  --mx-divider: color-mix(in srgb, var(--mx-border) 60%, transparent);
+  --mx-fill: color-mix(in srgb, var(--mx-text) 6%, var(--mx-surface));
+  --mx-fill-pressed: color-mix(in srgb, var(--mx-text) 12%, var(--mx-surface));
+}
+
+/* Preview fallback: follow Control UI's own theme mode so the browser demo can
+   flip Light/Dark from the Appearance page. In the app, Kotlin appends its
+   `:root { --mx-*: ... !important }` token block afterwards and wins. */
+:root[data-theme-mode="light"] {
+  --mx-canvas: #f7f7f9;
+  --mx-surface: #ffffff;
+  --mx-surface-raised: #ffffff;
+  --mx-surface-pressed: #efeff3;
+  --mx-accent: #c23434;
+  --mx-accent-soft: rgba(194, 52, 52, 0.1);
+  --mx-accent-border: #a32c2c;
+  --mx-border: #e4e4ea;
+  --mx-border-strong: #cfcfd8;
+  --mx-text: #101014;
+  --mx-text-muted: #52525b;
+  --mx-text-subtle: #787885;
+  --mx-primary: #c23434;
+  --mx-primary-text: #ffffff;
+  --mx-secondary: #0f8f81;
+  --mx-success: #15803d;
+  --mx-warning: #b45309;
+  --mx-danger: #b91c1c;
+  --mx-danger-soft: rgba(185, 28, 28, 0.1);
+  --mx-code-bg: #f1f1f4;
+  --mx-code-border: #e4e4ea;
+}
+
+/* Remap Control UI's own tokens onto the Miuix palette so bespoke widgets we
+   do not target individually still pick up the right colours and radii. */
+html:root,
+html:root:where([data-theme-mode="light"]) {
+  --bg: var(--mx-canvas) !important;
+  --bg-accent: var(--mx-canvas) !important;
+  --bg-elevated: var(--mx-surface-raised) !important;
+  --bg-hover: var(--mx-surface-pressed) !important;
+  --bg-muted: var(--mx-surface-pressed) !important;
+  --bg-content: var(--mx-canvas) !important;
+  --card: var(--mx-surface) !important;
+  --card-foreground: var(--mx-text) !important;
+  --panel: var(--mx-canvas) !important;
+  --panel-strong: var(--mx-surface) !important;
+  --panel-hover: var(--mx-surface-pressed) !important;
+  --popover: var(--mx-surface-raised) !important;
+  --popover-foreground: var(--mx-text) !important;
+  --text-strong: var(--mx-text) !important;
+  --text: var(--mx-text-muted) !important;
+  --muted: var(--mx-text-muted) !important;
+  --muted-strong: var(--mx-text-muted) !important;
+  --muted-foreground: var(--mx-text-subtle) !important;
+  --border: var(--mx-border) !important;
+  --border-strong: var(--mx-border-strong) !important;
+  --border-hover: var(--mx-border-strong) !important;
+  --input: var(--mx-border) !important;
+  --ring: var(--mx-accent) !important;
+  --accent: var(--mx-accent) !important;
+  --accent-hover: var(--mx-accent) !important;
+  --accent-muted: var(--mx-accent) !important;
+  --accent-subtle: var(--mx-accent-soft) !important;
+  --primary: var(--mx-primary) !important;
+  --primary-hover: var(--mx-primary) !important;
+  --primary-foreground: var(--mx-primary-text) !important;
+  --accent-2: var(--mx-secondary) !important;
+  --link: var(--mx-accent) !important;
+  --link-hover: var(--mx-accent) !important;
+  --ok: var(--mx-success) !important;
+  --warn: var(--mx-warning) !important;
+  --danger: var(--mx-danger) !important;
+  --destructive: var(--mx-danger) !important;
+  --secondary: var(--mx-surface-raised) !important;
+  --secondary-foreground: var(--mx-text) !important;
+
+  --font-body: var(--mx-font) !important;
+  --font-display: var(--mx-font) !important;
+  --mono: var(--mx-mono) !important;
+
+  --radius: 10px !important;
+  --radius-md: 10px !important;
+  --radius-lg: var(--mx-radius-group) !important;
+  --radius-xl: var(--mx-radius-group) !important;
+
+  --control-ui-text-sm: 13px !important;
+  --control-ui-text-md: 15px !important;
+
+  --shadow-sm: none !important;
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.28) !important;
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.36) !important;
+}
+
+/* Web Awesome form tokens follow the same palette. */
+html:root {
+  --wa-form-control-activated-color: var(--mx-accent) !important;
+  --wa-form-control-background-color: var(--mx-canvas) !important;
+  --wa-form-control-border-color: var(--mx-border-strong) !important;
+  --wa-form-control-value-color: var(--mx-text) !important;
+  --wa-form-control-label-color: var(--mx-text-muted) !important;
+  --wa-form-control-placeholder-color: var(--mx-text-subtle) !important;
+  --wa-color-focus: color-mix(in srgb, var(--mx-accent) 55%, transparent) !important;
+  --wa-color-surface-default: var(--mx-canvas) !important;
+  --wa-color-surface-raised: var(--mx-surface-raised) !important;
+  --wa-color-text-normal: var(--mx-text) !important;
+  --wa-color-neutral-fill-normal: var(--mx-surface-pressed) !important;
+  --wa-form-control-height: 44px !important;
+  --wa-form-control-border-radius: var(--mx-radius-control) !important;
+  --wa-border-radius-m: var(--mx-radius-control) !important;
+  --wa-form-control-toggle-size: 26px !important;
+  --wa-focus-ring: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 45%, transparent) !important;
+}
+
+/* ── 2. Base surface ───────────────────────────────────────────────────── */
+
+html,
+body {
+  background: var(--mx-canvas) !important;
+  color: var(--mx-text-muted) !important;
+  -webkit-font-smoothing: antialiased !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+html {
+  color-scheme: light dark;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Older WebViews (Chromium < 120) ignore the unprefixed `mask` shorthand
+   Control UI uses for provider brand icons, leaving solid `currentColor`
+   blocks. Re-apply the mask with the prefixed longhands. */
+.provider-brand-icon[data-provider-icon] {
+  -webkit-mask-image: var(--provider-icon-url) !important;
+  -webkit-mask-position: center !important;
+  -webkit-mask-size: contain !important;
+  -webkit-mask-repeat: no-repeat !important;
+  background-color: currentColor !important;
+}
+
+body {
+  font-family: var(--mx-font) !important;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--mx-accent) 35%, transparent) !important;
+}
+
+/* ── 3. Shell chrome ──────────────────────────────────────────────────── */
+
+/* The app owns navigation around the WebView (back row + level-1 list), so
+   Control UI's own chrome stays out of the page: no top bar, no drawer. */
+openclaw-app-topbar,
+.topbar,
+.shell-nav,
+.shell-nav-backdrop {
+  display: none !important;
+}
+
+.shell,
+.shell--settings:not(.shell--mobile-nav),
+.shell--mobile-nav,
+.shell--mobile-nav.shell--nav-collapsed {
+  background: var(--mx-canvas) !important;
+  height: 100vh !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: 0 minmax(0, 1fr) !important;
+  grid-template-areas: "topbar" "content" !important;
+  animation: none !important;
+}
+
+
+/* "Server updated" pill becomes a quiet card. */
+.sidebar-update-card--floating .sidebar-update-card {
+  width: auto !important;
+  margin: 8px 0 4px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.sidebar-update-card__action,
+.sidebar-update-card__hold {
+  border: 0 !important;
+  border-radius: 16px !important;
+  background: var(--mx-surface) !important;
+  color: var(--mx-text) !important;
+  box-shadow: none !important;
+}
+
+.sidebar-update-card__action {
+  padding: 9px 12px !important;
+  min-height: 52px !important;
+  gap: 10px !important;
+}
+
+.sidebar-update-card__action:hover:not(:disabled):not([aria-disabled="true"]),
+.sidebar-update-card__action:focus-visible:not([aria-disabled="true"]) {
+  border: 0 !important;
+  background: var(--mx-surface) !important;
+}
+
+.sidebar-update-card__hold {
+  color: var(--mx-text-muted) !important;
+  font-size: 13px !important;
+}
+
+.sidebar-update-card__title {
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  font-weight: 500 !important;
+}
+
+.sidebar-update-card__subtitle {
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 13px !important;
+}
+
+.sidebar-update-card__icon {
+  color: var(--mx-accent) !important;
+}
+
+/* ── 4. Content scaffold ───────────────────────────────────────────────── */
+
+/* The app owns the page title (centered in its glass top bar), so Control UI's
+   own page header never renders inside the WebView. `--mx-top-inset` and
+   `--mx-bottom-inset` are injected by the app with the native chrome heights. */
+.content {
+  background: var(--mx-canvas) !important;
+  --content-inline-padding: 16px;
+  padding: calc(var(--mx-top-inset, 4px) + 4px) 16px calc(var(--mx-bottom-inset, 0px) + 40px) !important;
+}
+
+.content > * + * {
+  margin-top: 0 !important;
+}
+
+.content-header,
+.content-header--settings {
+  display: none !important;
+}
+
+.content-header + .settings-workspace {
+  margin-top: 0 !important;
+}
+
+.settings-workspace,
+.settings-workspace__body {
+  max-width: 760px !important;
+  margin-inline: auto !important;
+}
+
+.settings-workspace__body > * + * {
+  margin-top: 18px !important;
+}
+
+/* Progressive blur for the native glass top bar: content scrolled beneath the
+   bar softens toward the top edge and stays sharp at the bar's foot. The app
+   injects the exact top-bar height as `--mx-top-blur-height`; native backdrop
+   sampling cannot capture WebView pixels, so the strip lives inside the page. */
+body::after {
+  content: "" !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  height: var(--mx-top-blur-height, 0px) !important;
+  z-index: 40 !important;
+  pointer-events: none !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 46%, transparent 100%) !important;
+  mask-image: linear-gradient(to bottom, black 0%, black 46%, transparent 100%) !important;
+}
+
+
+
+/* ── 5. Settings page / sections / groups / rows ───────────────────────── */
+
+.settings-page {
+  max-width: 760px !important;
+  padding: 0 0 40px !important;
+  gap: 22px !important;
+}
+
+.settings-stack {
+  gap: 22px !important;
+}
+
+.settings-section {
+  gap: 8px !important;
+}
+
+.settings-section__header {
+  flex-direction: row !important;
+  padding: 0 4px !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+
+.settings-section__copy {
+  gap: 2px !important;
+}
+
+.settings-section__heading {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-family: var(--mx-font) !important;
+  font-size: 13px !important;
+  line-height: 18px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-section__desc {
+  margin: 0 !important;
+  padding: 0 4px !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-section__copy > .settings-section__desc {
+  padding: 0 !important;
+}
+
+.settings-section__help-button {
+  color: var(--mx-text-subtle) !important;
+}
+
+.settings-count {
+  background: var(--mx-fill) !important;
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  padding: 1px 8px !important;
+}
+
+/* Borderless rounded group — the only elevated surface. */
+.settings-group {
+  background: var(--mx-surface) !important;
+  border: none !important;
+  border-radius: var(--mx-radius-group) !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+.settings-group--danger {
+  border: none !important;
+}
+
+.settings-row {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: var(--mx-row-y) var(--mx-row-x) !important;
+  min-height: 52px !important;
+  box-sizing: border-box !important;
+  position: relative !important;
+}
+
+/* Inset hairline between sibling rows, starting at the text edge. */
+.settings-row + .settings-row,
+.settings-row + .settings-subrows,
+.settings-subrows + .settings-row,
+.settings-row + .cfg-block,
+.cfg-block + .settings-row,
+.settings-subrows + .cfg-block,
+.cfg-block + .cfg-block {
+  border-top: 0 !important;
+}
+
+.settings-row + .settings-row::before,
+.settings-subrows + .settings-row::before,
+.cfg-block + .settings-row::before,
+.settings-row + .cfg-block::before,
+.cfg-block + .cfg-block::before {
+  content: "" !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: var(--mx-row-x) !important;
+  right: 0 !important;
+  height: 1px !important;
+  background: var(--mx-divider) !important;
+  pointer-events: none !important;
+}
+
+.settings-row__text {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+.settings-row__title {
+  font-family: var(--mx-font) !important;
+  font-size: 17px !important;
+  line-height: 23px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  color: var(--mx-text) !important;
+  overflow-wrap: anywhere !important;
+}
+
+.settings-row__desc {
+  font-family: var(--mx-font) !important;
+  font-size: 13px !important;
+  line-height: 1.4 !important;
+  color: var(--mx-text-muted) !important;
+  overflow-wrap: anywhere !important;
+}
+
+.settings-row__control {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+  flex: 0 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 55% !important;
+  flex-wrap: nowrap !important;
+}
+
+.settings-row__control:only-child {
+  margin-left: auto !important;
+}
+
+.settings-row__value {
+  font-size: 15px !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-row__chevron {
+  color: var(--mx-text-subtle) !important;
+  opacity: 1 !important;
+}
+
+.settings-row--nav {
+  cursor: pointer !important;
+  transition: background-color 0.15s ease !important;
+}
+
+.settings-row--nav:active {
+  background: var(--mx-fill) !important;
+}
+
+.settings-row--toggle {
+  cursor: pointer !important;
+}
+
+.settings-row--toggle:active {
+  background: var(--mx-fill) !important;
+}
+
+/* Stacked rows (wide editors, segmented clusters, stacked-on-narrow pickers):
+   label above, control below at full width — the MiuixInputRow shape. */
+.settings-row--stacked,
+.settings-row--stacked-on-narrow,
+.settings-row:has(> .settings-row__control wa-radio-group),
+.settings-row:has(> .settings-row__control input.settings-input),
+.settings-row:has(> .settings-row__control textarea),
+.settings-row:has(> .settings-row__control .settings-secret) {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 10px !important;
+}
+
+.settings-row--stacked > .settings-row__control,
+.settings-row--stacked-on-narrow > .settings-row__control,
+.settings-row:has(> .settings-row__control wa-radio-group) > .settings-row__control,
+.settings-row:has(> .settings-row__control input.settings-input) > .settings-row__control,
+.settings-row:has(> .settings-row__control textarea) > .settings-row__control,
+.settings-row:has(> .settings-row__control .settings-secret) > .settings-row__control {
+  width: 100% !important;
+  max-width: none !important;
+  justify-content: flex-start !important;
+  flex-wrap: wrap !important;
+}
+
+/* Numeric and time inputs stay compact and right-aligned beside their label. */
+.settings-row:not(.settings-row--stacked):has(> .settings-row__control input[type="number"].settings-input),
+.settings-row:not(.settings-row--stacked):has(> .settings-row__control input[type="time"].settings-input) {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 12px !important;
+}
+
+.settings-row:not(.settings-row--stacked):has(> .settings-row__control input[type="number"].settings-input) > .settings-row__control,
+.settings-row:not(.settings-row--stacked):has(> .settings-row__control input[type="time"].settings-input) > .settings-row__control {
+  width: auto !important;
+  max-width: none !important;
+  flex: 0 0 auto !important;
+  flex-wrap: nowrap !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+}
+
+/* Native <select> rows read as a Miuix value row: muted value + chevron on
+   the right, no box, unless the row is stacked. */
+.settings-row:not(.settings-row--stacked):not(.settings-row--stacked-on-narrow) .settings-row__control > select.settings-select:not([multiple]) {
+  background-color: transparent !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: 36px !important;
+  padding: 0 22px 0 4px !important;
+  border-radius: 8px !important;
+  color: var(--mx-text-muted) !important;
+  font-size: 15px !important;
+  text-align: right !important;
+  text-align-last: right !important;
+  text-overflow: ellipsis !important;
+  background-position: right 13px center, right 9px center !important;
+  background-size: 5px 5px !important;
+}
+
+.settings-row:not(.settings-row--stacked):not(.settings-row--stacked-on-narrow) .settings-row__control:has(> select.settings-select:not([multiple])) {
+  flex: 0 1 auto !important;
+  max-width: 58% !important;
+  min-width: 0 !important;
+}
+
+.settings-row--actions > .settings-row__control {
+  width: 100% !important;
+  max-width: none !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+}
+
+.settings-subrows .settings-row {
+  padding-left: 32px !important;
+}
+
+.settings-subrows .settings-row + .settings-row::before {
+  left: 32px !important;
+}
+
+.settings-empty {
+  color: var(--mx-text-muted) !important;
+  font-size: 14px !important;
+}
+
+.settings-kv {
+  font-size: 14px !important;
+  padding: 12px 16px !important;
+}
+
+.settings-kv dt {
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-kv dd {
+  color: var(--mx-text) !important;
+}
+
+/* Skeleton placeholders follow the group surface. */
+.skeleton {
+  background: var(--mx-fill) !important;
+}
+
+/* ── 6. Inputs, selects, textareas ─────────────────────────────────────── */
+
+.settings-input,
+textarea.settings-input,
+select.settings-select {
+  background-color: var(--mx-canvas) !important;
+  border: 0 !important;
+  border-radius: var(--mx-radius-control) !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 16px !important;
+  box-shadow: none !important;
+  outline: none !important;
+  box-sizing: border-box !important;
+  transition: box-shadow 0.15s ease !important;
+}
+
+input.settings-input {
+  height: 42px !important;
+  padding: 0 12px !important;
+  width: 100% !important;
+}
+
+input.settings-input[type="number"] {
+  width: 84px !important;
+  height: 40px !important;
+  padding: 0 6px !important;
+  text-align: center !important;
+  -moz-appearance: textfield !important;
+  appearance: textfield !important;
+}
+
+input.settings-input[type="number"]::-webkit-inner-spin-button,
+input.settings-input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+
+input.settings-input[type="time"] {
+  width: auto !important;
+  height: 40px !important;
+  padding: 0 10px !important;
+}
+
+input.settings-input[type="color"] {
+  width: 40px !important;
+  height: 40px !important;
+  padding: 2px !important;
+}
+
+textarea.settings-input {
+  min-height: 96px !important;
+  height: auto !important;
+  padding: 10px 12px !important;
+  font-family: var(--mx-mono) !important;
+  font-size: 14px !important;
+  line-height: 1.5 !important;
+}
+
+select.settings-select {
+  height: 42px !important;
+  padding: 0 36px 0 12px !important;
+}
+
+.settings-input::placeholder,
+textarea.settings-input::placeholder {
+  color: var(--mx-text-subtle) !important;
+}
+
+.settings-input:focus-visible,
+textarea.settings-input:focus-visible,
+select.settings-select:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 55%, transparent) !important;
+}
+
+.settings-input[aria-invalid="true"],
+textarea.settings-input[aria-invalid="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mx-danger) 55%, transparent) !important;
+}
+
+.cfg-redacted {
+  letter-spacing: 0.04em !important;
+}
+
+.settings-secret {
+  display: flex !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.settings-secret > input,
+.settings-secret > textarea {
+  width: 100% !important;
+  padding-right: 40px !important;
+}
+
+.settings-secret__toggle {
+  right: 5px !important;
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 8px !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-secret__toggle:hover {
+  color: var(--mx-text) !important;
+}
+
+.settings-secret__toggle:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 45%, transparent) !important;
+}
+
+/* ── 7. Switch (wa-switch) ─────────────────────────────────────────────── */
+
+wa-switch.settings-toggle {
+  --wa-form-control-toggle-size: 28px !important;
+  --width: 48px !important;
+  --height: 28px !important;
+  --thumb-size: 22px !important;
+  --wa-form-control-border-width: 0px !important;
+  --wa-form-control-background-color: var(--mx-surface-pressed) !important;
+  --wa-form-control-border-color: var(--mx-text-subtle) !important;
+  --wa-form-control-activated-color: var(--mx-text) !important;
+  --wa-color-surface-default: var(--mx-canvas) !important;
+  --wa-focus-ring: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 45%, transparent) !important;
+  flex: none !important;
+  display: inline-flex !important;
+  vertical-align: middle !important;
+}
+
+wa-switch.settings-toggle::part(control) {
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease !important;
+}
+
+wa-switch.settings-toggle::part(thumb) {
+  transition:
+    translate 0.2s cubic-bezier(0.3, 0.8, 0.4, 1),
+    background-color 0.18s ease !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
+}
+
+wa-switch.settings-toggle::part(label) {
+  display: none !important;
+}
+
+/* ── 8. Segmented control (wa-radio-group / wa-radio) ──────────────────── */
+
+wa-radio-group.settings-segmented {
+  display: flex !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: 0 !important;
+  background: var(--mx-segment-track) !important;
+  border: 0 !important;
+  border-radius: var(--mx-radius-control) !important;
+  padding: 3px !important;
+  gap: 2px !important;
+  box-sizing: border-box !important;
+}
+
+wa-radio-group.settings-segmented::part(form-control) {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 2px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-width: 0 !important;
+  width: 100% !important;
+}
+
+wa-radio-group.settings-segmented::part(form-control-label) {
+  display: none !important;
+}
+
+wa-radio.settings-segmented__btn {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  min-height: 36px !important;
+  padding: 0 10px !important;
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  line-height: 20px !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease !important;
+  --wa-form-control-height: 36px !important;
+  --wa-border-radius-m: 8px !important;
+}
+
+wa-radio.settings-segmented__btn::part(control) {
+  display: none !important;
+}
+
+wa-radio.settings-segmented__btn.settings-segmented__btn--active,
+wa-radio.settings-segmented__btn:state(checked) {
+  background: var(--mx-segment-active) !important;
+  color: var(--mx-text) !important;
+  box-shadow: none !important;
+}
+
+wa-radio.settings-segmented__btn:active {
+  transform: none !important;
+}
+
+wa-radio.settings-segmented__btn:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 45%, transparent) !important;
+}
+
+wa-radio.settings-segmented__btn:state(disabled) {
+  opacity: 0.45 !important;
+}
+
+/* ── 9. Select (wa-select) ─────────────────────────────────────────────── */
+
+wa-select.settings-select {
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  color: var(--mx-text-muted) !important;
+  --wa-form-control-height: 34px !important;
+  --wa-form-control-border-width: 0px !important;
+  --wa-form-control-border-radius: 0px !important;
+  --wa-form-control-background-color: transparent !important;
+  --wa-form-control-value-color: var(--mx-text-muted) !important;
+  --wa-form-control-padding-inline: 0px !important;
+  --wa-focus-ring: none !important;
+  width: 170px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 0 1 auto !important;
+}
+
+wa-select.settings-select::part(form-control) {
+  gap: 0 !important;
+}
+
+wa-select.settings-select::part(form-control-label) {
+  display: none !important;
+}
+
+wa-select.settings-select::part(combobox) {
+  justify-content: flex-end !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  cursor: pointer !important;
+}
+
+wa-select.settings-select::part(display-input) {
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  text-align: right !important;
+  text-overflow: ellipsis !important;
+  cursor: pointer !important;
+}
+
+wa-select.settings-select::part(expand-icon) {
+  color: var(--mx-text-subtle) !important;
+  width: 16px !important;
+  height: 16px !important;
+  margin-inline-start: 4px !important;
+  font-size: 12px !important;
+}
+
+wa-select.settings-select::part(listbox) {
+  background: var(--mx-surface-raised) !important;
+  border: 1px solid var(--mx-surface-pressed) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.32) !important;
+  padding: 6px !important;
+  min-width: 190px !important;
+  max-height: min(320px, 52vh) !important;
+  z-index: 90 !important;
+}
+
+wa-select.settings-select wa-option {
+  display: block !important;
+  padding: 9px 12px !important;
+  border-radius: 10px !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  line-height: 21px !important;
+  cursor: pointer !important;
+}
+
+wa-select.settings-select wa-option[aria-selected="true"] {
+  background: var(--mx-segment-active) !important;
+}
+
+wa-select.settings-select wa-option:hover,
+wa-select.settings-select wa-option[data-active] {
+  background: var(--mx-fill) !important;
+}
+
+wa-select.settings-select wa-option::part(checked-icon) {
+  color: var(--mx-accent) !important;
+}
+
+/* In-page option list used by the legacy WebView compat script in place of
+   the native <select> popup. */
+.oc-legacy-select-menu {
+  position: fixed;
+  z-index: 2147483646;
+  box-sizing: border-box;
+  padding: 6px;
+  overflow: auto;
+  border-radius: 16px;
+  border: 1px solid var(--mx-surface-pressed);
+  background: var(--mx-surface-raised);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+  font-family: var(--mx-font);
+  -webkit-overflow-scrolling: touch;
+}
+
+.oc-legacy-select-menu__option {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--mx-text);
+  font-size: 15px;
+  line-height: 21px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.oc-legacy-select-menu__option[aria-selected="true"] {
+  background: var(--mx-segment-active, rgba(127, 127, 127, 0.14));
+  font-weight: 600;
+}
+
+.oc-legacy-select-menu__option:active {
+  background: var(--mx-fill, rgba(127, 127, 127, 0.1));
+}
+
+/* Control UI picker-select dropdowns: solid on-surface card so labels stay
+   legible over scrolled content. */
+.picker-select__menu.oc-overlay {
+  background: var(--mx-surface-raised) !important;
+  border: 1px solid var(--mx-surface-pressed) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28) !important;
+  margin: 0 !important;
+}
+
+/* Inside stacked rows the picker turns into a filled field. */
+.settings-row--stacked wa-select.settings-select,
+.settings-row--stacked-on-narrow wa-select.settings-select {
+  width: 100% !important;
+  min-width: 0 !important;
+  --wa-form-control-height: 46px !important;
+  --wa-form-control-border-radius: var(--mx-radius-control) !important;
+  --wa-form-control-background-color: var(--mx-canvas) !important;
+  --wa-form-control-value-color: var(--mx-text) !important;
+  --wa-form-control-padding-inline: 12px !important;
+}
+
+.settings-row--stacked wa-select.settings-select::part(combobox),
+.settings-row--stacked-on-narrow wa-select.settings-select::part(combobox) {
+  justify-content: space-between !important;
+  background: var(--mx-canvas) !important;
+  border-radius: var(--mx-radius-control) !important;
+  padding: 0 12px !important;
+}
+
+.settings-row--stacked wa-select.settings-select::part(display-input),
+.settings-row--stacked-on-narrow wa-select.settings-select::part(display-input) {
+  color: var(--mx-text) !important;
+  font-size: 16px !important;
+  text-align: left !important;
+}
+
+/* ── 10. Buttons & links ───────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  min-height: 36px !important;
+  padding: 0 14px !important;
+  border: 0 !important;
+  border-radius: var(--mx-radius-control) !important;
+  background: var(--mx-fill-pressed) !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  box-shadow: none !important;
+  box-sizing: border-box !important;
+  cursor: pointer !important;
+  transition: background-color 0.15s ease !important;
+}
+
+.btn:hover {
+  background: var(--mx-fill-pressed) !important;
+  border-color: transparent !important;
+}
+
+.btn:active {
+  background: var(--mx-segment-active) !important;
+}
+
+.btn.primary {
+  background: var(--mx-primary) !important;
+  color: var(--mx-primary-text) !important;
+  box-shadow: none !important;
+}
+
+.btn.primary:hover,
+.btn.primary:active {
+  background: var(--mx-accent) !important;
+  color: var(--mx-primary-text) !important;
+  box-shadow: none !important;
+}
+
+.btn.danger {
+  background: var(--mx-danger-soft) !important;
+  color: var(--mx-danger) !important;
+}
+
+.btn.active {
+  background: var(--mx-accent-soft) !important;
+  color: var(--mx-accent) !important;
+}
+
+.btn--sm {
+  min-height: 32px !important;
+  padding: 0 12px !important;
+  font-size: 13px !important;
+}
+
+.btn--xs {
+  min-height: 28px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  border-radius: 8px !important;
+}
+
+.btn--icon {
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 !important;
+  background: var(--mx-fill) !important;
+  border-radius: 50% !important;
+}
+
+.btn--xs.btn--icon {
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+}
+
+.btn svg {
+  width: 16px !important;
+  height: 16px !important;
+  stroke-width: 1.8px !important;
+}
+
+.btn:focus-visible {
+  outline: none !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mx-accent) 45%, transparent) !important;
+}
+
+.btn[disabled],
+.btn:disabled {
+  opacity: 0.45 !important;
+  cursor: not-allowed !important;
+}
+
+a {
+  color: var(--mx-accent);
+}
+
+/* ── 11. Status, callouts, misc primitives ─────────────────────────────── */
+
+.settings-status {
+  font-size: 13px !important;
+  color: var(--mx-text-muted) !important;
+  gap: 6px !important;
+}
+
+.settings-status__dot {
+  width: 7px !important;
+  height: 7px !important;
+}
+
+.settings-status--ok {
+  color: var(--mx-text) !important;
+}
+
+.settings-status--ok .settings-status__dot {
+  background: var(--mx-success) !important;
+}
+
+.settings-status--warn .settings-status__dot {
+  background: var(--mx-warning) !important;
+}
+
+.settings-status--danger .settings-status__dot {
+  background: var(--mx-danger) !important;
+}
+
+.settings-status--accent .settings-status__dot {
+  background: var(--mx-accent) !important;
+}
+
+.callout {
+  background: var(--mx-surface) !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  color: var(--mx-text-muted) !important;
+  font-size: 13px !important;
+  box-shadow: none !important;
+}
+
+.callout.danger {
+  background: var(--mx-danger-soft) !important;
+  color: var(--mx-danger) !important;
+}
+
+.callout.warn {
+  background: color-mix(in srgb, var(--mx-warning) 12%, var(--mx-surface)) !important;
+  color: var(--mx-warning) !important;
+}
+
+.callout.info {
+  background: var(--mx-fill) !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.callout.success {
+  background: color-mix(in srgb, var(--mx-success) 12%, var(--mx-surface)) !important;
+  color: var(--mx-success) !important;
+}
+
+/* ── 12. Schema-driven config page chrome (toolbar, accordion, tiers) ──── */
+
+.config-content {
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+}
+
+.config-lead {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  margin: 0 0 18px !important;
+  padding: 0 !important;
+  max-width: none !important;
+}
+
+.config-toolbar {
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.config-mode-toggle {
+  display: inline-flex !important;
+  gap: 2px !important;
+  padding: 3px !important;
+  border: 0 !important;
+  border-radius: var(--mx-radius-control) !important;
+  background: var(--mx-surface) !important;
+  box-shadow: none !important;
+}
+
+.config-mode-toggle__btn {
+  min-height: 34px !important;
+  padding: 0 16px !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+
+.config-mode-toggle__btn:hover:not(.active) {
+  color: var(--mx-text) !important;
+  background: var(--mx-fill) !important;
+}
+
+.config-mode-toggle__btn.active {
+  background: var(--mx-segment-active) !important;
+  color: var(--mx-text) !important;
+  box-shadow: none !important;
+}
+
+.config-accordion-nav {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  margin: 0 !important;
+}
+
+.config-accordion-group {
+  background: var(--mx-surface) !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  overflow: hidden !important;
+  box-shadow: none !important;
+}
+
+.config-accordion-group__header {
+  min-height: 52px !important;
+  padding: 0 16px !important;
+  gap: 12px !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 17px !important;
+  font-weight: 500 !important;
+  background: transparent !important;
+}
+
+.config-accordion-group__header--active,
+.config-accordion-group__header:hover {
+  background: var(--mx-fill) !important;
+}
+
+.config-accordion-group__icon {
+  color: var(--mx-accent) !important;
+}
+
+.config-accordion-group__chevron {
+  color: var(--mx-text-subtle) !important;
+}
+
+.config-accordion-group__items {
+  padding: 0 0 6px !important;
+  gap: 0 !important;
+}
+
+.config-accordion-group__item {
+  min-height: 44px !important;
+  padding: 0 16px 0 46px !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+}
+
+.config-accordion-group__item:hover {
+  background: var(--mx-fill) !important;
+}
+
+.config-accordion-group__item--active {
+  color: var(--mx-text) !important;
+  background: var(--mx-fill) !important;
+}
+
+.config-accordion-group__item-icon {
+  display: none !important;
+}
+
+.config-tier-groups {
+  gap: 10px !important;
+}
+
+.config-advanced-disclosure {
+  margin-top: 4px !important;
+}
+
+.config-advanced-disclosure__summary {
+  padding: 6px 4px !important;
+  cursor: pointer !important;
+}
+
+.config-advanced-disclosure > .settings-group {
+  margin-top: 6px !important;
+}
+
+.cfg-field__error {
+  color: var(--mx-danger) !important;
+  font-size: 12px !important;
+}
+
+.cfg-object__summary {
+  color: var(--mx-text-muted) !important;
+}
+
+.cfg-tag {
+  background: var(--mx-fill) !important;
+  border: 0 !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.cfg-array .settings-row--stacked > .settings-row__control {
+  gap: 8px !important;
+}
+
+.cfg-collection-draft__controls,
+.cfg-collection-draft__actions {
+  gap: 8px !important;
+}
+
+/* ── 13. Appearance page widgets ───────────────────────────────────────── */
+
+.settings-theme-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  width: 100% !important;
+}
+
+.settings-theme-card {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-height: 64px !important;
+  padding: 12px 10px !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  background: var(--mx-canvas) !important;
+  color: var(--mx-text) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.settings-theme-card:hover {
+  background: var(--mx-canvas) !important;
+  border-color: transparent !important;
+}
+
+.settings-theme-card--active {
+  background: var(--mx-canvas) !important;
+  box-shadow: inset 0 0 0 2px var(--mx-accent) !important;
+}
+
+.settings-theme-card__label {
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 15px !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+}
+
+.settings-theme-card--active .settings-theme-card__label {
+  color: var(--mx-text) !important;
+}
+
+.settings-theme-card__palette {
+  gap: 5px !important;
+}
+
+.settings-theme-card__chip {
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.settings-accent-swatches {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 10px !important;
+  width: 100% !important;
+}
+
+.settings-accent-swatch {
+  position: relative !important;
+  width: 38px !important;
+  height: 38px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: var(--settings-accent-swatch, var(--mx-accent)) !important;
+  box-shadow: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: visible !important;
+}
+
+.settings-accent-swatch--active {
+  box-shadow:
+    0 0 0 2px var(--mx-surface),
+    0 0 0 4px var(--mx-accent) !important;
+}
+
+.settings-accent-swatch__check {
+  display: inline-flex !important;
+  width: 18px !important;
+  height: 18px !important;
+  color: #ffffff !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.settings-accent-swatch__check svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+.settings-accent-swatch__input {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 50% !important;
+  border: 0 !important;
+  padding: 0 !important;
+  opacity: 0 !important;
+  background: transparent !important;
+}
+
+.settings-accent-swatch__picker {
+  color: #ffffff !important;
+}
+
+.settings-text-scale {
+  display: block !important;
+  width: 100% !important;
+}
+
+.settings-text-scale__options {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 3px !important;
+  width: 100% !important;
+  padding: 3px !important;
+  box-sizing: border-box !important;
+  border-radius: var(--mx-radius-control) !important;
+  background: var(--mx-segment-track) !important;
+}
+
+.settings-text-scale__btn {
+  display: grid !important;
+  gap: 2px !important;
+  justify-items: center !important;
+  align-content: center !important;
+  min-height: 54px !important;
+  min-width: 0 !important;
+  padding: 6px 2px !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  text-align: center !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease !important;
+}
+
+.settings-text-scale__btn:hover {
+  border: 0 !important;
+  background: var(--mx-fill) !important;
+}
+
+.settings-text-scale__btn.active {
+  border: 0 !important;
+  background: var(--mx-segment-active) !important;
+  color: var(--mx-text) !important;
+}
+
+.settings-text-scale__sample {
+  font-family: var(--mx-font) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  color: var(--mx-text) !important;
+  white-space: nowrap !important;
+}
+
+.settings-text-scale__label {
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+  color: var(--mx-text-muted) !important;
+}
+
+.settings-text-scale__btn.active .settings-text-scale__label {
+  color: var(--mx-text-muted) !important;
+}
+
+/* Typography sample card inside the Appearance group. */
+.settings-typography-preview {
+  width: 100% !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  background: var(--mx-canvas) !important;
+  box-sizing: border-box !important;
+}
+
+.settings-typography-preview__caption {
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+
+.settings-typography-preview__prose {
+  margin: 10px 0 !important;
+  color: var(--mx-text) !important;
+  font-family: var(--mx-font) !important;
+  font-size: 16px !important;
+  line-height: 1.55 !important;
+}
+
+.settings-typography-preview__code {
+  color: var(--mx-text-muted) !important;
+  font-family: var(--mx-mono) !important;
+  font-size: 13px !important;
+}
+
+/* Theme import box + other one-off appearance rows. */
+.settings-theme-import,
+.settings-lang-offline,
+.settings-font-option,
+.settings-appearance-note {
+  border: 0 !important;
+  border-radius: 14px !important;
+  background: var(--mx-canvas) !important;
+  color: var(--mx-text-muted) !important;
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -2,6 +2,7 @@ package ai.openclaw.app.ui.chat
 
 import ai.openclaw.app.GatewayAssistantMedia
 import ai.openclaw.app.MainViewModel
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawEmptyState
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawTheme
@@ -247,9 +248,7 @@ internal fun ChatDocumentPreviewSheet(
         modifier =
           Modifier
             .fillMaxWidth()
-            .fillMaxHeight(PREVIEW_SHEET_HEIGHT)
-            .clip(sheetShape)
-            .background(colors.canvas),
+            .fillMaxHeight(PREVIEW_SHEET_HEIGHT),
       ) {
         // Page layer. The top-bar blur lives inside the WebView itself (a fixed
         // backdrop-filter band), so nothing here has to be captured and the
@@ -258,6 +257,7 @@ internal fun ChatDocumentPreviewSheet(
           modifier =
             Modifier
               .fillMaxSize()
+              .clip(sheetShape)
               .background(colors.canvas),
         ) {
           when (val current = state) {
@@ -323,6 +323,7 @@ internal fun ChatDocumentPreviewSheet(
               .align(Alignment.TopCenter)
               .fillMaxWidth()
               .height(PreviewSheetHeaderHeight + 30.dp)
+              .clip(sheetShape)
               .background(
                 Brush.verticalGradient(
                   0f to colors.canvas.copy(alpha = chromeAlpha),
@@ -360,12 +361,7 @@ internal fun ChatDocumentPreviewSheet(
             onClick = closeSheet,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 12.dp),
           ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = null,
-              modifier = Modifier.size(22.dp),
-              tint = colors.text,
-            )
+            ClawTopBarBackIcon(tint = colors.text)
           }
           ClawGlassTopBarButton(
             contentDescription = "分享文件",

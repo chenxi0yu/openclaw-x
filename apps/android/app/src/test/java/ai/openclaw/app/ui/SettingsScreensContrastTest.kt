@@ -477,7 +477,7 @@ class SettingsScreensContrastTest {
     // Both screens retain visible data during refresh; wait for completion before measuring.
     try {
       composeRule.waitUntil(10_000) {
-        composeRule.onAllNodesWithText("Enabled").fetchSemanticsNodes().isNotEmpty() &&
+        composeRule.onAllNodesWithText("暂无自动化任务").fetchSemanticsNodes().isNotEmpty() &&
           model.isConnected.value && !model.cronRefreshing.value && model.cronStatus.value.enabled
       }
     } finally {
@@ -535,9 +535,8 @@ class SettingsScreensContrastTest {
 
     themes.forEach { theme ->
       composeRule.runOnIdle { currentTheme.value = theme }
-      observe("cron-status", "Status")
-      observe("cron-next-wake", "Next Wake")
-      observe("cron-help", "Open an automation to inspect its configuration and run history.", substring = true)
+      observe("automation-empty-title", "暂无自动化任务")
+      observe("automation-empty-body", "网关定时任务会自动显示在这里。", substring = true)
     }
     composeRule.runOnIdle { route.value = SettingsRoute.Approvals }
     composeRule.waitUntil(10_000) {

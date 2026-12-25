@@ -10,6 +10,9 @@ import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.serialization.json.buildJsonObject
@@ -52,28 +56,11 @@ internal fun ControlUiWebView(
       modifier = modifier,
       factory = {
         val webView = WebView(controlUiWebViewContext(context, darkAppearance))
-        // WRAP_CONTENT forces a zero-height CSS viewport even when Compose measures the view exactly.
-        webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        val webSettings = webView.settings
-        webSettings.setAllowContentAccess(false)
-        webSettings.setAllowFileAccess(false)
-        webSettings.setAllowFileAccessFromFileURLs(false)
-        webSettings.setAllowUniversalAccessFromFileURLs(false)
-        webSettings.setSafeBrowsingEnabled(true)
-        webSettings.javaScriptEnabled = true
-        webSettings.domStorageEnabled = true
-        webSettings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        webSettings.builtInZoomControls = false
-        webSettings.displayZoomControls = false
-        webSettings.setSupportZoom(false)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-          WebSettingsCompat.setAlgorithmicDarkeningAllowed(webSettings, false)
-        }
-        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        configureControlUiWebView(webView)
         // The native gateway connection already established this route's trust.
         // Reuse only that exact accepted fingerprint; every other SSL error cancels.
         // The same client protects both terminal and dashboard pages.
-        webView.webViewClient = ControlUiWebViewClient(page) { rendererGeneration += 1 }
+        webView.webViewClient = ControlUiWebViewClient(page, onRendererGone = { rendererGeneration += 1 })
         installControlUiAuthScript(webView, page)
         webView.loadUrl(url)
         webView
@@ -85,7 +72,34 @@ internal fun ControlUiWebView(
   }
 }
 
-private fun controlUiWebViewContext(
+/** Hardened WebView settings shared by the authenticated Control UI hosts. */
+// Deprecated file-URL settings are still force-disabled defensively, like the canvas host.
+@Suppress("DEPRECATION")
+internal fun configureControlUiWebView(webView: WebView) {
+  // WRAP_CONTENT forces a zero-height CSS viewport even when Compose measures the view exactly.
+  webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+  val webSettings = webView.settings
+  webSettings.setAllowContentAccess(false)
+  webSettings.setAllowFileAccess(false)
+  webSettings.setAllowFileAccessFromFileURLs(false)
+  webSettings.setAllowUniversalAccessFromFileURLs(false)
+  webSettings.setSafeBrowsingEnabled(true)
+  webSettings.javaScriptEnabled = true
+  webSettings.domStorageEnabled = true
+  webSettings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+  webSettings.builtInZoomControls = false
+  webSettings.displayZoomControls = false
+  webSettings.setSupportZoom(false)
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+    WebSettingsCompat.setAlgorithmicDarkeningAllowed(webSettings, false)
+  }
+  webView.overScrollMode = View.OVER_SCROLL_NEVER
+  // The default WebChromeClient is what materializes native <select> option
+  // dialogs in WebView; without one, settings rows using <select> ignore taps.
+  webView.webChromeClient = WebChromeClient()
+}
+
+internal fun controlUiWebViewContext(
   context: Context,
   darkAppearance: Boolean,
 ): Context {
@@ -101,11 +115,10 @@ private fun controlUiWebViewContext(
  * Hands gateway credentials through the origin-restricted native startup contract,
  * keeping them out of page URLs and WebView history.
  */
-private fun installControlUiAuthScript(
+internal fun installControlUiAuthScript(
   webView: WebView,
   page: NodeRuntime.GatewayControlPage,
-) {
-  if (page.token == null && page.password == null) return
+) {  if (page.token == null && page.password == null) return
   if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
   // Document-start rules are origins (scheme://host[:port]); a base-path URL
   // is an invalid rule and throws while constructing the WebView.
@@ -145,8 +158,12 @@ private const val X509_CERTIFICATE_BUNDLE_KEY = "x509-certificate"
 
 // WebKit 1.17's lint detector reports Kotlin WebViewClient constructors even when this callback exists.
 @SuppressLint("MissingOnRenderProcessGone")
-private class ControlUiWebViewClient(
+internal class ControlUiWebViewClient(
   private val page: NodeRuntime.GatewayControlPage,
+  /** Serves app-bundled pages/fonts (appassets.androidplatform.net) without touching the network. */
+  private val assetLoader: WebViewAssetLoader? = null,
+  /** Serves bundled fonts under the gateway origin (its CSP only permits same-origin fonts). */
+  private val localResourceResolver: ((android.net.Uri) -> WebResourceResponse?)? = null,
   private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
   private var released = false
@@ -156,6 +173,15 @@ private class ControlUiWebViewClient(
     released = true
     view.stopLoading()
     view.destroy()
+  }
+
+  override fun shouldInterceptRequest(
+    view: WebView,
+    request: WebResourceRequest,
+  ): WebResourceResponse? {
+    val url = request.url
+    if (url.host == CONTROL_UI_GATEWAY_ASSET_HOST) return assetLoader?.shouldInterceptRequest(url)
+    return localResourceResolver?.invoke(url)
   }
 
   override fun onRenderProcessGone(

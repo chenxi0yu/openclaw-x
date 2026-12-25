@@ -11,9 +11,11 @@ import ai.openclaw.app.chat.ChatPlacementSelection
 import ai.openclaw.app.chat.placementFolderName
 import ai.openclaw.app.chat.placementWorktreeName
 import ai.openclaw.app.chat.placementWorktreeNameValid
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.clawBackdropTopBar
+import ai.openclaw.app.ui.design.clawTopBarMetrics
 import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.rememberClawHaptics
 import androidx.activity.compose.BackHandler
@@ -828,6 +830,10 @@ internal fun ChatPlacementSheetHost(
   }
 }
 
+/** Scroll state of the enclosing placement sheet body, for scroll-linked chrome inside it. */
+internal val LocalPlacementSheetScrollState =
+  androidx.compose.runtime.compositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
+
 @Composable
 internal fun PlacementSheetFrame(
   contentKey: String,
@@ -841,12 +847,21 @@ internal fun PlacementSheetFrame(
   actionEnabled: Boolean = true,
   actionLoading: Boolean = false,
   onAction: (() -> Unit)?,
+  /** Body space reserved below the sheet header for a [pinnedContent] bar. */
+  pinnedHeight: Dp = 0.dp,
+  /** Fixed bar under the sheet header that stays put while the body scrolls under it. */
+  pinnedContent: (@Composable () -> Unit)? = null,
+  /** Root-level overlay drawn above the sheet with access to its backdrop (e.g. morph menus). */
+  overlayContent: (@Composable (Backdrop) -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val colors = ClawTheme.colors
   val dark = colors.canvas.luminance() < 0.5f
+  val topBarMetrics = clawTopBarMetrics()
   val scope = rememberCoroutineScope()
   val backdrop = rememberClawBackdrop()
+  val sheetScrollState = rememberScrollState()
+  LaunchedEffect(contentKey) { sheetScrollState.scrollTo(0) }
   val scrimInteraction = remember { MutableInteractionSource() }
   val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
   var visible by remember { mutableStateOf(false) }
@@ -867,6 +882,13 @@ internal fun PlacementSheetFrame(
   BackHandler(onBack = goBack)
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val density = LocalDensity.current
+  val sheetChromeThreshold = with(density) { 8.dp.toPx() }
+  val sheetChromeAlpha by
+    animateFloatAsState(
+      targetValue = if (sheetScrollState.value > sheetChromeThreshold) 1f else 0f,
+      animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
+      label = "placementSheetChrome",
+    )
   var contentHeightPx by remember(contentKey) { mutableIntStateOf(0) }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -939,37 +961,69 @@ internal fun PlacementSheetFrame(
         modifier =
           Modifier
             .fillMaxWidth()
-            .height(sheetHeight)
-            .clip(sheetShape)
-            .background(colors.canvas),
+            .height(sheetHeight),
       ) {
         Box(
           modifier =
             Modifier
               .fillMaxSize()
-              .layerBackdrop(backdrop)
-              .background(
-                Brush.verticalGradient(
-                  0f to colors.canvas,
-                  0.82f to colors.canvas,
-                  1f to colors.primary.copy(alpha = if (dark) 0.14f else 0.06f),
-                ),
-              ),
+              .clip(sheetShape)
+              .background(colors.canvas),
         ) {
-          PlacementSheetBody(
-            contentKey = contentKey,
-            bottomInset = navBarBottom,
-            onMeasured = { contentHeightPx = it },
-            content = content,
+          Box(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+                .background(
+                  Brush.verticalGradient(
+                    0f to colors.canvas,
+                    0.82f to colors.canvas,
+                    1f to colors.primary.copy(alpha = if (dark) 0.14f else 0.06f),
+                  ),
+                ),
+          ) {
+            PlacementSheetBody(
+              contentKey = contentKey,
+              bottomInset = navBarBottom,
+              scrollState = sheetScrollState,
+              topExtraInset = if (pinnedContent != null) pinnedHeight else 0.dp,
+              onMeasured = { contentHeightPx = it },
+              content = content,
+            )
+          }
+          Box(
+            modifier =
+              Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(PlacementSheetHeaderHeight)
+                .clawBackdropTopBar(backdrop),
           )
+          if (pinnedContent != null) {
+            Box(
+              modifier =
+                Modifier
+                  .align(Alignment.TopCenter)
+                  .fillMaxWidth()
+                  .padding(top = PlacementSheetHeaderHeight + 16.dp, start = 16.dp, end = 16.dp),
+            ) {
+              androidx.compose.runtime.CompositionLocalProvider(
+                LocalPlacementSheetScrollState provides sheetScrollState,
+              ) {
+                pinnedContent()
+              }
+            }
+          }
         }
+        // Header controls stay outside the rounded sheet clip so the glass discs
+        // keep their full drop shadow instead of having it cut off at the corner.
         Box(
           modifier =
             Modifier
               .align(Alignment.TopCenter)
               .fillMaxWidth()
-              .height(PlacementSheetHeaderHeight)
-              .clawBackdropTopBar(backdrop),
+              .height(PlacementSheetHeaderHeight),
         ) {
           Box(
             modifier =
@@ -1006,7 +1060,7 @@ internal fun PlacementSheetFrame(
               text = currentTitle,
               style =
                 ClawTheme.type.section.copy(
-                  fontSize = 17.sp,
+                  fontSize = topBarMetrics.titleSize,
                   fontWeight = FontWeight.SemiBold,
                 ),
               color = colors.text,
@@ -1017,23 +1071,18 @@ internal fun PlacementSheetFrame(
           }
           ClawGlassTopBarButton(
             contentDescription = "返回",
-            chromeAlpha = 1f,
+            chromeAlpha = sheetChromeAlpha,
             backdrop = backdrop,
             onClick = goBack,
             pressFeedback = true,
             modifier = Modifier.align(Alignment.TopStart).padding(top = 10.dp, start = 10.dp),
           ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = null,
-              modifier = Modifier.size(22.dp),
-              tint = colors.text,
-            )
+            ClawTopBarBackIcon(tint = colors.text)
           }
           if (actionIcon != null && onAction != null) {
             ClawGlassTopBarButton(
               contentDescription = actionDescription.orEmpty(),
-              chromeAlpha = 1f,
+              chromeAlpha = sheetChromeAlpha,
               backdrop = backdrop,
               enabled = actionEnabled,
               onClick = onAction,
@@ -1051,7 +1100,7 @@ internal fun PlacementSheetFrame(
                   imageVector = actionIcon,
                   contentDescription = null,
                   modifier = Modifier.size(22.dp),
-                  tint = colors.text,
+                  tint = if (actionEnabled) colors.text else colors.textSubtle,
                 )
               }
             }
@@ -1059,6 +1108,7 @@ internal fun PlacementSheetFrame(
         }
       }
     }
+      overlayContent?.invoke(backdrop)
   }
   }
 }
@@ -1067,6 +1117,8 @@ internal fun PlacementSheetFrame(
 private fun PlacementSheetBody(
   contentKey: String,
   bottomInset: androidx.compose.ui.unit.Dp,
+  scrollState: androidx.compose.foundation.ScrollState,
+  topExtraInset: androidx.compose.ui.unit.Dp,
   onMeasured: (Int) -> Unit,
   content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1098,27 +1150,31 @@ private fun PlacementSheetBody(
       } else {
         Modifier
       }
-    Column(
-      modifier =
-        Modifier
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState()),
+    androidx.compose.runtime.CompositionLocalProvider(
+      LocalPlacementSheetScrollState provides scrollState,
     ) {
       Column(
         modifier =
           Modifier
-            .fillMaxWidth()
-            .then(revealModifier)
-            .padding(
-              start = 16.dp,
-              end = 16.dp,
-              top = PlacementSheetHeaderHeight + 16.dp,
-              bottom = bottomInset + 28.dp,
-            )
-            .onSizeChanged { onMeasured(it.height) },
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-      )
+            .fillMaxSize()
+            .verticalScroll(scrollState),
+      ) {
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .then(revealModifier)
+              .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = PlacementSheetHeaderHeight + 16.dp + topExtraInset,
+                bottom = bottomInset + 28.dp,
+              )
+              .onSizeChanged { onMeasured(it.height) },
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          content = content,
+        )
+      }
     }
   }
 }

@@ -6,11 +6,15 @@ import ai.openclaw.app.SessionShareListOutcome
 import ai.openclaw.app.SessionShareSummary
 import ai.openclaw.app.i18n.nativeString
 import ai.openclaw.app.sessionShareFailureText
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
 import ai.openclaw.app.ui.design.ClawScaffold
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
 import ai.openclaw.app.ui.design.ClawTopBarContentHeight
+import ai.openclaw.app.ui.design.clawTopBarLargeTitleStyle
+import ai.openclaw.app.ui.design.clawTopBarMetrics
+import ai.openclaw.app.ui.design.clawTopBarTitleStyle
 import ai.openclaw.app.ui.design.clawBackdropTopBar
 import ai.openclaw.app.ui.design.rememberClawBackdrop
 import ai.openclaw.app.ui.design.rememberClawHaptics
@@ -224,6 +228,7 @@ internal fun ShareSettingsScreen(
   val listState = rememberLazyListState()
   val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val topBarHeight = statusBarHeight + ClawTopBarContentHeight
+  val topBarMetrics = clawTopBarMetrics()
   val backdrop = rememberClawBackdrop()
   val scrollProgressState =
     remember(listState) {
@@ -287,12 +292,19 @@ internal fun ShareSettingsScreen(
         ) {
           item {
             Column(
-              modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .padding(
+                    start = (topBarMetrics.largeTitleInset - ClawTheme.spacing.sm).coerceAtLeast(0.dp),
+                    top = 12.dp,
+                    bottom = 2.dp,
+                  ),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               Text(
                 text = nativeString("Share"),
-                style = ClawTheme.type.display.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold),
+                style = clawTopBarLargeTitleStyle(),
                 color = ClawTheme.colors.text,
                 modifier = Modifier.graphicsLayer { alpha = bigTitleAlpha },
               )
@@ -409,14 +421,9 @@ internal fun ShareSettingsScreen(
         modifier =
           Modifier
             .align(Alignment.TopStart)
-            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = ClawTheme.spacing.sm),
+            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = topBarMetrics.buttonInset),
       ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-          contentDescription = null,
-          modifier = Modifier.size(22.dp),
-          tint = ClawTheme.colors.text,
-        )
+        ClawTopBarBackIcon(tint = ClawTheme.colors.text)
       }
       ClawGlassTopBarButton(
         contentDescription = nativeString("Refresh"),
@@ -427,7 +434,7 @@ internal fun ShareSettingsScreen(
         modifier =
           Modifier
             .align(Alignment.TopEnd)
-            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, end = ClawTheme.spacing.sm),
+            .padding(top = statusBarHeight + ClawTopBarButtonTopInset, end = topBarMetrics.buttonInset),
       ) {
         if (refreshing) {
           CircularProgressIndicator(
@@ -455,7 +462,7 @@ internal fun ShareSettingsScreen(
       ) {
         Text(
           text = nativeString("Share"),
-          style = ClawTheme.type.title.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+          style = clawTopBarTitleStyle(),
           color = ClawTheme.colors.text,
           modifier =
             Modifier.graphicsLayer {

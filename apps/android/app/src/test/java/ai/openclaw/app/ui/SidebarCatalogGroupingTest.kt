@@ -364,7 +364,7 @@ class SidebarCatalogGroupingTest {
 
       composeRule.runOnIdle {
         assertEquals(listOf(true, false), dragStates)
-        assertEquals(listOf("home", "work", "settings", "skills", "threads"), prefs.sidebarPageOrder.value)
+        assertEquals(listOf("home", "work", "settings", "usage", "automation", "skills", "threads"), prefs.sidebarPageOrder.value)
       }
       val homeTop =
         composeRule
@@ -383,7 +383,7 @@ class SidebarCatalogGroupingTest {
       composeRule.onNodeWithText("EDIT PINNED ITEMS").assertIsDisplayed()
       composeRule.onNodeWithText("Work").assertIsDisplayed().performTouchInput(dragOnePageDown)
       composeRule.runOnIdle {
-        assertEquals(listOf("home", "settings", "work", "skills", "threads"), prefs.sidebarPageOrder.value)
+        assertEquals(listOf("home", "settings", "work", "usage", "automation", "skills", "threads"), prefs.sidebarPageOrder.value)
         assertEquals(listOf("settings", "home", "skills", "threads"), prefs.sidebarVisiblePages.value)
       }
     } finally {

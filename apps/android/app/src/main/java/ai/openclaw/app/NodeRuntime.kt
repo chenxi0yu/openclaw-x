@@ -212,8 +212,6 @@ private const val CRON_JOBS_PAGE_SIZE = 200
 private const val CRON_JOBS_MAX_PAGES = 100
 private const val CRON_JOBS_MAX_COUNT = CRON_JOBS_PAGE_SIZE * CRON_JOBS_MAX_PAGES
 private const val CRON_JOBS_SNAPSHOT_MAX_ATTEMPTS = 3
-private const val USAGE_INCOMPLETE_RETRY_DELAY_MS = 5_000L
-private const val USAGE_INCOMPLETE_RETRY_LIMIT = 3
 private const val OperatorAdminScope = "operator.admin"
 private const val OperatorPairingScope = "operator.pairing"
 private const val OperatorReadScope = "operator.read"
@@ -1455,6 +1453,8 @@ class NodeRuntime private constructor(
   val cronJobDetailState: StateFlow<GatewayCronJobDetailState> = _cronJobDetailState.asStateFlow()
   private val _cronRunHistoryState = MutableStateFlow<GatewayCronRunHistoryState>(GatewayCronRunHistoryState.Idle)
   val cronRunHistoryState: StateFlow<GatewayCronRunHistoryState> = _cronRunHistoryState.asStateFlow()
+  private val _cronAllRunsState = MutableStateFlow(GatewayCronAllRunsState())
+  val cronAllRunsState: StateFlow<GatewayCronAllRunsState> = _cronAllRunsState.asStateFlow()
   private val _cronActionState = MutableStateFlow<GatewayCronActionState>(GatewayCronActionState.Idle)
   val cronActionState: StateFlow<GatewayCronActionState> = _cronActionState.asStateFlow()
   private val _pendingCronRunJobIds = MutableStateFlow<Set<String>>(emptySet())
@@ -1462,11 +1462,9 @@ class NodeRuntime private constructor(
   private val cronJobDetailRequestGuard = CronJobDetailRequestGuard()
   private val cronRunHistoryRequestGuard = CronJobDetailRequestGuard()
   private val cronRefreshGuard = LatestGatewayRefreshGuard()
+  private val allCronRunsGuard = LatestGatewayRefreshGuard()
   private val cronActionMutex = Mutex()
   private val pendingCronRunRegistry = PendingCronRunRegistry()
-  private val usageSummary = GatewaySummaryOwner<GatewayUsageSummary>()
-  val usageState: StateFlow<GatewaySummaryState<GatewayUsageSummary>> = usageSummary.state
-  private var usageIncompleteRetryJob: Job? = null
   private val skillsSummary = GatewaySummaryOwner<GatewaySkillsSummary>()
   val skillsState: StateFlow<GatewaySummaryState<GatewaySkillsSummary>> = skillsSummary.state
   private val _sessionCatalogAvailable = MutableStateFlow(false)
@@ -1551,8 +1549,6 @@ class NodeRuntime private constructor(
   @Volatile internal var gatewayDataRequestTimeoutObserverForTests: ((method: String, timeoutMs: Long) -> Unit)? = null
 
   @Volatile internal var clawHubSkillInstallBeforeClaimObserverForTests: (() -> Unit)? = null
-
-  @Volatile internal var usageIncompleteRetryDelayMsForTests: Long? = null
 
   private val channelsSummary = GatewaySummaryOwner<GatewayChannelsSummary>()
   val channelsState: StateFlow<GatewaySummaryState<GatewayChannelsSummary>> = channelsSummary.state
@@ -1944,6 +1940,8 @@ class NodeRuntime private constructor(
     _voiceWakeWordsSaving.value = false
     _voiceWakeWordsNoticeText.value = null
     cronRefreshGuard.invalidate()
+    allCronRunsGuard.invalidate()
+    _cronAllRunsState.value = GatewayCronAllRunsState()
     _cronStatus.value = GatewayCronStatus(enabled = false, jobs = 0, nextWakeAtMs = null)
     _cronJobs.value = emptyList()
     _cronRefreshing.value = false
@@ -1953,11 +1951,6 @@ class NodeRuntime private constructor(
     _cronActionState.value = GatewayCronActionState.Idle
     if (retirePendingCronRuns) {
       pendingCronRunRegistry.clear { _pendingCronRunJobIds.value = it }
-    }
-    synchronized(gatewayDataScopeLock) {
-      usageIncompleteRetryJob?.cancel()
-      usageIncompleteRetryJob = null
-      usageSummary.reset()
     }
     skillsSummary.reset()
     synchronized(gatewayDataScopeLock) {
@@ -2782,6 +2775,33 @@ class NodeRuntime private constructor(
 
   fun refreshCronJobs() = launchGatewayRefresh { refreshCronFromGateway() }
 
+  fun refreshAllCronRunHistory() = launchGatewayRefresh { refreshAllCronRunsFromGateway() }
+
+  private suspend fun refreshAllCronRunsFromGateway() {
+    val refreshGeneration = allCronRunsGuard.begin()
+    val gatewayScope = captureGatewayDataScope() ?: return
+    fun publish(block: () -> Unit) {
+      publishGatewayData(gatewayScope) {
+        allCronRunsGuard.publishIfCurrent(refreshGeneration) { block() }
+      }
+    }
+    publish { _cronAllRunsState.value = _cronAllRunsState.value.copy(loading = true, error = null) }
+    if (!operatorConnected) {
+      publish { _cronAllRunsState.value = GatewayCronAllRunsState(error = nativeString("Connect the gateway to load automation runs.")) }
+      return
+    }
+    try {
+      val response = requestGatewayData(gatewayScope, "cron.runs", cronAllRunsParams())
+      val root = json.parseToJsonElement(response).asObjectOrNull()
+      val runs = parseGatewayCronRunHistory(root?.get("entries") as? JsonArray)
+      publish { _cronAllRunsState.value = GatewayCronAllRunsState(loading = false, runs = runs) }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      publish { _cronAllRunsState.value = _cronAllRunsState.value.copy(loading = false, error = "Could not load automation runs.") }
+    }
+  }
+
   fun loadCronJobDetail(id: String) {
     val detailRequest = cronJobDetailRequestGuard.begin(id) ?: return
     val historyRequest = cronRunHistoryRequestGuard.begin(detailRequest.id) ?: return
@@ -2959,8 +2979,6 @@ class NodeRuntime private constructor(
       )
     }
   }
-
-  fun refreshUsage() = launchGatewayRefresh { refreshUsageFromGateway() }
 
   fun refreshSkills() = launchGatewayRefresh { refreshSkillsFromGateway() }
 
@@ -4664,6 +4682,29 @@ class NodeRuntime private constructor(
   }
 
   private fun stopActiveVoiceSession() {
+    val voiceActive =
+      _voiceCaptureMode.value != VoiceCaptureMode.Off ||
+        micCapture.micEnabled.value ||
+        micCapture.micCooldown.value ||
+        talkMode.isEnabled.value ||
+        talkMode.isListening.value ||
+        talkMode.isSpeaking.value ||
+        talkMode.awaitingAgent.value ||
+        talkPttOwnership.get() != null ||
+        voiceNoteOwnsMic ||
+        dictationOwnsMic ||
+        cameraAudioOwnsMic ||
+        externalAudioCaptureActive.value
+    if (!voiceActive) {
+      // Backgrounding during a text reply has nothing to tear down. Skip the
+      // Talk/microphone cleanup, the prefs write and the foreground-service
+      // voice-mode command so the home gesture is not stalled on the main thread.
+      if (voiceReplySpeakerLazy.isInitialized()) {
+        voiceReplySpeaker.stopTts()
+      }
+      return
+    }
+    val hadCaptureMode = _voiceCaptureMode.value != VoiceCaptureMode.Off
     val suppressionUpdate =
       synchronized(voiceCaptureOwnershipLock) {
         talkPttCommandEpoch.incrementAndGet()
@@ -4673,8 +4714,12 @@ class NodeRuntime private constructor(
         talkMode.stopAllCapture()
         stopVoicePlayback()
         micCapture.setMicEnabled(false)
-        prefs.setVoiceMicEnabled(false)
-        NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
+        if (prefs.voiceMicEnabled.value) {
+          prefs.setVoiceMicEnabled(false)
+        }
+        if (hadCaptureMode) {
+          NodeForegroundService.setVoiceCaptureMode(appContext, VoiceCaptureMode.Off)
+        }
         _voiceCaptureMode.value = VoiceCaptureMode.Off
         setExternalAudioCaptureActiveLocked(false)
       }
@@ -6071,6 +6116,37 @@ class NodeRuntime private constructor(
           SessionShareFailure(code = null, serverError = null, retryAfterSeconds = null, network = true),
         )
     return deleteSessionShareRequest(page = page, id = id)
+  }
+
+  /**
+   * Loads one day/week/month usage report from the same `sessions.usage` surface
+   * the Control UI usage page reads (range-scoped totals, aggregates, creators,
+   * and UTC quarter-hour buckets for the hourly chart).
+   */
+  internal suspend fun loadUsageReport(query: UsageReportQuery): UsageReportOutcome {
+    val gatewayScope = captureGatewayDataScope() ?: return UsageReportOutcome.Disconnected
+    if (!operatorConnected) return UsageReportOutcome.Disconnected
+    return try {
+      val response =
+        requestGatewayData(
+          gatewayScope = gatewayScope,
+          method = GatewayMethod.SessionsUsage.rawValue,
+          paramsJson = usageReportParamsJson(query),
+          timeoutMs = USAGE_REPORT_TIMEOUT_MS,
+        )
+      val root = json.parseToJsonElement(response).asObjectOrNull()
+      val report = root?.let(::parseUsageReport)
+      if (report == null) {
+        UsageReportOutcome.Failure("网关返回了无效的用量数据")
+      } else {
+        UsageReportOutcome.Success(report)
+      }
+    } catch (cancelled: CancellationException) {
+      kotlin.coroutines.coroutineContext.ensureActive()
+      UsageReportOutcome.Failure(null)
+    } catch (error: Throwable) {
+      UsageReportOutcome.Failure((error as? GatewayRequestRejected)?.gatewayError?.message?.takeIf(String::isNotBlank))
+    }
   }
 
   /**
@@ -8017,63 +8093,6 @@ class NodeRuntime private constructor(
     }
   }
 
-  private suspend fun refreshUsageFromGateway() {
-    val gatewayScope =
-      synchronized(gatewayDataScopeLock) {
-        usageIncompleteRetryJob?.cancel()
-        usageSummary.beginRefresh()
-      } ?: return
-    if (refreshUsageOnceFromGateway(gatewayScope) && usageState.value.summary?.refreshing == true) {
-      scheduleIncompleteUsageRetry(gatewayScope)
-    }
-  }
-
-  private suspend fun refreshUsageOnceFromGateway(gatewayScope: GatewayDataScope): Boolean {
-    if (!usageSummary.publish(gatewayScope) { it.copy(refreshing = true, errorText = null) }) return false
-    if (!operatorConnected) {
-      return usageSummary.publish(gatewayScope) { usageSummary.initialState }
-    }
-    return try {
-      val root = json.parseToJsonElement(requestGatewayData(gatewayScope, "usage.status", "{}")).asObjectOrNull()
-      val nextSummary =
-        GatewayUsageSummary(
-          updatedAtMs = root.long("updatedAt"),
-          providers = parseUsageProviders(root?.get("providers") as? JsonArray),
-          refreshing = root.boolean("refreshing"),
-        )
-      usageSummary.publish(gatewayScope) { it.copy(summary = nextSummary) }
-    } catch (err: CancellationException) {
-      throw err
-    } catch (_: Throwable) {
-      usageSummary.publish(gatewayScope) {
-        // Preserve same-identity provider rows across a transient refresh failure.
-        it.copy(summary = it.summary?.copy(refreshing = false), errorText = nativeText("Could not load usage."))
-      }
-    } finally {
-      usageSummary.publish(gatewayScope) { it.copy(refreshing = false) }
-    }
-  }
-
-  private fun scheduleIncompleteUsageRetry(gatewayScope: GatewayDataScope) {
-    // Mirrors the shared clients: three delayed retries, cancelled by a new cycle or gateway.
-    synchronized(gatewayDataScopeLock) {
-      if (!usageSummary.isCurrent(gatewayScope)) return
-      usageIncompleteRetryJob?.cancel()
-      usageIncompleteRetryJob =
-        scope.launch {
-          repeat(USAGE_INCOMPLETE_RETRY_LIMIT) {
-            delay(usageIncompleteRetryDelayMsForTests ?: USAGE_INCOMPLETE_RETRY_DELAY_MS)
-            if (!refreshUsageOnceFromGateway(gatewayScope)) return@launch
-            if (usageState.value.summary?.refreshing != true) return@launch
-          }
-          usageSummary.publish(gatewayScope) {
-            // A spent retry budget is a load failure, not "No usage data yet."
-            it.copy(summary = it.summary?.copy(refreshing = false), errorText = nativeText("Could not load usage."))
-          }
-        }
-    }
-  }
-
   private suspend fun refreshSkillsFromGateway(): GatewaySkillsSummary? =
     refreshGatewaySummary(
       summary = skillsSummary,
@@ -9762,33 +9781,6 @@ class NodeRuntime private constructor(
         )
       }.orEmpty()
 
-  private fun parseUsageProviders(providers: JsonArray?): List<GatewayUsageProviderSummary> =
-    providers
-      ?.mapNotNull { item ->
-        val obj = item.asObjectOrNull() ?: return@mapNotNull null
-        val displayName = obj["displayName"].asStringOrNull()?.trim().orEmpty()
-        if (displayName.isEmpty()) return@mapNotNull null
-        GatewayUsageProviderSummary(
-          displayName = displayName,
-          plan = obj["plan"].asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() },
-          error = obj["error"].asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() },
-          windows = parseUsageWindows(obj["windows"] as? JsonArray),
-        )
-      }.orEmpty()
-
-  private fun parseUsageWindows(windows: JsonArray?): List<GatewayUsageWindowSummary> =
-    windows
-      ?.mapNotNull { item ->
-        val obj = item.asObjectOrNull() ?: return@mapNotNull null
-        val label = obj["label"].asStringOrNull()?.trim().orEmpty()
-        if (label.isEmpty()) return@mapNotNull null
-        GatewayUsageWindowSummary(
-          label = label,
-          usedPercent = obj.double("usedPercent") ?: 0.0,
-          resetAtMs = obj.long("resetAt"),
-        )
-      }.orEmpty()
-
   private fun parseSkillSummaries(skills: JsonArray?): List<GatewaySkillSummary> =
     skills
       ?.mapNotNull { item ->
@@ -10484,25 +10476,6 @@ data class GatewayCronJobSummary(
   val updatedAtMs: Long? = null,
   val runningAtMs: Long? = null,
   val autoDisabled: Boolean = false,
-)
-
-data class GatewayUsageSummary(
-  val updatedAtMs: Long?,
-  val providers: List<GatewayUsageProviderSummary>,
-  val refreshing: Boolean = false,
-)
-
-data class GatewayUsageProviderSummary(
-  val displayName: String,
-  val plan: String?,
-  val error: String?,
-  val windows: List<GatewayUsageWindowSummary>,
-)
-
-data class GatewayUsageWindowSummary(
-  val label: String,
-  val usedPercent: Double,
-  val resetAtMs: Long?,
 )
 
 data class GatewaySkillsSummary(

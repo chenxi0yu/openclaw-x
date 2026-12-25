@@ -20,7 +20,6 @@ import ai.openclaw.app.GatewayProfileWriteResult
 import ai.openclaw.app.GatewaySummaryState
 import ai.openclaw.app.GatewayTalkSetupReadiness
 import ai.openclaw.app.GatewayTalkSetupState
-import ai.openclaw.app.GatewayUsageProviderSummary
 import ai.openclaw.app.LocationMode
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NotificationPackageFilterMode
@@ -47,6 +46,7 @@ import ai.openclaw.app.node.DeviceNotificationListenerService
 import ai.openclaw.app.photoReadPermissionsForRequest
 import ai.openclaw.app.reconcileRestoredAction
 import ai.openclaw.app.shareAppLogSnapshot
+import ai.openclaw.app.ui.design.ClawTopBarBackIcon
 import ai.openclaw.app.ui.design.ClawAgentAvatar
 import ai.openclaw.app.ui.design.ClawGlassMenuItem
 import ai.openclaw.app.ui.design.ClawGlassTopBarButton
@@ -68,6 +68,8 @@ import ai.openclaw.app.ui.design.ClawTextField
 import ai.openclaw.app.ui.design.ClawTheme
 import ai.openclaw.app.ui.design.ClawTopBarButtonTopInset
 import ai.openclaw.app.ui.design.ClawTopBarContentHeight
+import ai.openclaw.app.ui.design.clawTopBarMetrics
+import ai.openclaw.app.ui.design.clawTopBarTitleStyle
 import ai.openclaw.app.ui.design.MiuixGroup
 import ai.openclaw.app.ui.design.MiuixGroupDivider
 import ai.openclaw.app.ui.design.MiuixGroupLabel
@@ -289,7 +291,7 @@ internal fun SettingsDetailScreen(
     SettingsRoute.Agents -> AgentsSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.ProvidersModels -> ProvidersModelsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Approvals -> ApprovalsSettingsScreen(viewModel = viewModel, onBack = onBack)
-    SettingsRoute.CronJobs -> CronJobsSettingsScreen(viewModel = viewModel, onBack = onBack)
+    SettingsRoute.CronJobs -> AutomationSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Usage -> UsageSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Share -> ShareSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Skills -> SkillsSettingsScreen(viewModel = viewModel, onBack = onBack)
@@ -309,323 +311,6 @@ internal fun SettingsDetailScreen(
     SettingsRoute.About -> AboutSettingsScreen(viewModel = viewModel, onBack = onBack)
     SettingsRoute.Licenses -> LicensesSettingsScreen(onBack = onBack)
     SettingsRoute.Storage -> StorageSettingsScreen(viewModel = viewModel, onBack = onBack)
-  }
-}
-
-@Composable
-private fun UsageSettingsScreen(
-  viewModel: MainViewModel,
-  onBack: () -> Unit,
-) {
-  val usageState by viewModel.usageState.collectAsState()
-  val isConnected by viewModel.isConnected.collectAsState()
-  val usageConverging = usageRefreshVisible(usageState.refreshing, usageState.summary?.refreshing == true)
-
-  LaunchedEffect(isConnected) {
-    if (isConnected) {
-      viewModel.refreshUsage()
-    }
-  }
-
-  SettingsDetailFrame(title = nativeString("Usage"), subtitle = nativeString("Provider limits and quota health."), icon = Icons.Default.Storage, onBack = onBack) {
-    SettingsRefreshControls(isConnected, usageConverging, usageState.errorText, viewModel::refreshUsage)
-    SettingsSummaryContent(usageState, isConnected, nativeString("Connect the gateway to load usage.")) { usageSummary ->
-      SettingsMetricPanel(
-        rows =
-          listOf(
-            SettingsMetric(nativeString("Providers"), usageSummary.providers.size.toString()),
-            SettingsMetric(nativeString("Issues"), usageSummary.providers.count { it.error != null }.toString()),
-            SettingsMetric(nativeString("Updated"), formatUsageUpdated(usageSummary.updatedAtMs)),
-          ),
-      )
-      if (usageSummary.providers.isNotEmpty()) {
-        UsageProvidersPanel(providers = usageSummary.providers)
-      } else if (usageState.errorText == null) {
-        ClawPanel {
-          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(text = if (usageConverging) nativeString("Refreshing") else nativeString("No usage data yet."), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-            Text(text = nativeString("Provider limits will appear here when your gateway reports them."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun CronJobsSettingsScreen(
-  viewModel: MainViewModel,
-  onBack: () -> Unit,
-) {
-  val cronStatus by viewModel.cronStatus.collectAsState()
-  val cronJobs by viewModel.cronJobs.collectAsState()
-  val cronRefreshing by viewModel.cronRefreshing.collectAsState()
-  val cronErrorText by viewModel.cronErrorText.collectAsState()
-  val isConnected by viewModel.isConnected.collectAsState()
-  var selectedJobId by rememberSaveable { mutableStateOf<String?>(null) }
-  var query by rememberSaveable { mutableStateOf("") }
-  var filterName by rememberSaveable { mutableStateOf(CronJobsListFilter.All.name) }
-  val filter = CronJobsListFilter.valueOf(filterName)
-  val visibleJobs = filterCronJobs(cronJobs, query, filter)
-  selectedJobId?.let { jobId ->
-    CronJobDetailSettingsScreen(
-      viewModel = viewModel,
-      jobId = jobId,
-      jobName = cronJobs.firstOrNull { it.id == jobId }?.name,
-      onBack = { selectedJobId = null },
-    )
-    return
-  }
-
-  LaunchedEffect(isConnected) {
-    if (isConnected) {
-      viewModel.refreshCronJobs()
-    }
-  }
-
-  SettingsDetailFrame(
-    title = nativeString("Automations"),
-    subtitle = nativeString("Scheduled OpenClaw work from your gateway."),
-    icon = Icons.Default.Bolt,
-    onBack = onBack,
-    trailingAction = {
-      ClawPlainIconButton(
-        icon = Icons.Default.Refresh,
-        contentDescription = if (cronRefreshing) nativeString("Refreshing") else nativeString("Refresh"),
-        onClick = viewModel::refreshCronJobs,
-        enabled = isConnected && !cronRefreshing,
-      )
-    },
-  ) {
-    CronSummaryStrip(
-      rows =
-        listOf(
-          SettingsMetric(nativeString("Status"), if (cronStatus.enabled) nativeString("Enabled") else nativeString("Off")),
-          SettingsMetric(nativeString("Automations"), cronStatus.jobs.toString()),
-          SettingsMetric(nativeString("Next Wake"), formatCronWake(cronStatus.nextWakeAtMs)),
-        ),
-    )
-    ClawTextField(
-      value = query,
-      onValueChange = { query = it },
-      placeholder = nativeString("Search automations"),
-      label = nativeString("Search"),
-      enabled = isConnected,
-    )
-    val filterOptions = CronJobsListFilter.entries.map(CronJobsListFilter::label)
-    ClawSegmentedControl(
-      options = filterOptions,
-      selected = filter.label,
-      onSelect = { selected ->
-        CronJobsListFilter.entries.firstOrNull { it.label == selected }?.let {
-          filterName = it.name
-        }
-      },
-      modifier = Modifier.fillMaxWidth(),
-      enabledOptions = if (isConnected) filterOptions.toSet() else emptySet(),
-    )
-    Text(
-      text = nativeString("Open an automation to inspect its configuration and run history. Admin-scoped connections can also run, edit, enable, disable, or delete it."),
-      style = ClawTheme.type.caption,
-      color = ClawTheme.colors.textMuted,
-    )
-    cronErrorText?.let { errorText ->
-      ClawPanel {
-        Text(text = errorText, style = ClawTheme.type.body, color = ClawTheme.colors.warning)
-      }
-    }
-    when {
-      !isConnected -> {
-        ClawPanel {
-          Text(text = nativeString("Connect the gateway to load automations."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-        }
-      }
-
-      cronJobs.isEmpty() -> {
-        ClawPanel {
-          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(text = nativeString("No automations yet."), style = ClawTheme.type.section, color = ClawTheme.colors.text)
-            Text(text = nativeString("Scheduled work created on the gateway will appear here."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-          }
-        }
-      }
-
-      visibleJobs.isEmpty() -> {
-        ClawPanel {
-          Text(text = nativeString("No matching automations."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-        }
-      }
-
-      else -> {
-        CronJobsPanel(jobs = visibleJobs, onJobClick = { selectedJobId = it.id })
-      }
-    }
-  }
-}
-
-@Composable
-private fun CronSummaryStrip(rows: List<SettingsMetric>) {
-  ClawPanel {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ClawTheme.spacing.xs)) {
-      rows.forEach { row ->
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text(text = row.title, style = ClawTheme.type.caption, color = ClawTheme.colors.textMuted, maxLines = 1)
-          Text(text = row.value, style = ClawTheme.type.label, color = ClawTheme.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun CronJobDetailSettingsScreen(
-  viewModel: MainViewModel,
-  jobId: String,
-  jobName: String?,
-  onBack: () -> Unit,
-) {
-  fun leaveDetail() {
-    viewModel.cronEditorDraftMemory.clear(jobId)
-    viewModel.dismissCronActionNotice(jobId)
-    onBack()
-  }
-  BackHandler(onBack = ::leaveDetail)
-
-  val detailState by viewModel.cronJobDetailState.collectAsState()
-  val historyState by viewModel.cronRunHistoryState.collectAsState()
-  val actionState by viewModel.cronActionState.collectAsState()
-  val pendingCronRunJobIds by viewModel.pendingCronRunJobIds.collectAsState()
-  val operatorAdminScopeAvailable by viewModel.operatorAdminScopeAvailable.collectAsState()
-  val isConnected by viewModel.isConnected.collectAsState()
-  val activity = LocalActivity.current
-
-  DisposableEffect(activity, viewModel, jobId) {
-    onDispose {
-      viewModel.clearCronJobDetail()
-      if (cronDetailDisposalClearsTransientState(activity?.isChangingConfigurations == true)) {
-        viewModel.cronEditorDraftMemory.clear(jobId)
-        viewModel.dismissCronActionNotice(jobId)
-      }
-    }
-  }
-
-  LaunchedEffect(isConnected, jobId) {
-    if (isConnected) {
-      viewModel.loadCronJobDetail(jobId)
-    }
-  }
-
-  val current = (detailState as? GatewayCronJobDetailState.Loaded)?.job?.takeIf { it.id == jobId }
-  var editorDraft by remember(viewModel, jobId) {
-    mutableStateOf(viewModel.cronEditorDraftMemory.get(jobId))
-  }
-  var restoredDraftNeedsActionCheck by remember(viewModel, jobId) {
-    mutableStateOf(editorDraft?.savePending == true)
-  }
-
-  fun updateEditorDraft(value: CronEditorDraftState?) {
-    editorDraft = value
-    viewModel.cronEditorDraftMemory.set(jobId, value)
-  }
-  LaunchedEffect(isConnected, actionState, restoredDraftNeedsActionCheck) {
-    if (restoredDraftNeedsActionCheck) {
-      updateEditorDraft(
-        editorDraft?.reconcileRestoredAction(
-          isConnected = isConnected,
-          jobId = jobId,
-          actionState = actionState,
-        ),
-      )
-      restoredDraftNeedsActionCheck = false
-    }
-  }
-  LaunchedEffect(isConnected) {
-    if (!isConnected) updateEditorDraft(editorDraft?.saveAborted())
-  }
-  LaunchedEffect(current) {
-    current?.let { job ->
-      updateEditorDraft(editorDraft?.observeJob(job) ?: CronEditorDraftState.from(job))
-    }
-  }
-  LaunchedEffect(actionState, current) {
-    val notice = actionState as? GatewayCronActionState.Notice
-    if (notice?.id == jobId) {
-      val observed = editorDraft?.observeSaveNotice(notice.kind)
-      updateEditorDraft(
-        current?.let { job ->
-          observed?.observeJob(job) ?: CronEditorDraftState.from(job)
-        } ?: observed,
-      )
-    }
-  }
-  val loading = (detailState as? GatewayCronJobDetailState.Loading)?.id == jobId
-  val errorText = (detailState as? GatewayCronJobDetailState.Error)?.takeIf { it.id == jobId }?.message
-  val deleted =
-    (actionState as? GatewayCronActionState.Notice)
-      ?.takeIf { it.id == jobId }
-      ?.deleted == true
-
-  LaunchedEffect(deleted) {
-    if (deleted) leaveDetail()
-  }
-  SettingsDetailFrame(
-    title = current?.name ?: jobName ?: nativeString("Automation"),
-    subtitle = nativeString("Inspect and manage scheduled gateway work."),
-    icon = Icons.Default.Bolt,
-    onBack = ::leaveDetail,
-  ) {
-    ClawSecondaryButton(
-      text = if (loading) nativeString("Refreshing") else nativeString("Refresh"),
-      onClick = { viewModel.loadCronJobDetail(jobId) },
-      enabled =
-        cronDetailRefreshEnabled(
-          isConnected = isConnected,
-          loading = loading,
-          hasCurrentJob = current != null,
-          draftRequiresResolution = editorDraft?.requiresResolution == true,
-          saveSucceeded = editorDraft?.saveSucceeded == true,
-        ),
-      modifier = Modifier.fillMaxWidth(),
-    )
-
-    when {
-      !isConnected -> {
-        ClawPanel {
-          Text(text = nativeString("Connect the gateway to inspect automations."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-        }
-      }
-
-      errorText != null -> {
-        ClawPanel {
-          Text(text = errorText.resolveNativeTextResource(), style = ClawTheme.type.body, color = ClawTheme.colors.warning)
-        }
-      }
-
-      current == null -> {
-        ClawPanel {
-          Text(text = if (loading) nativeString("Loading automation…") else nativeString("Automation not loaded."), style = ClawTheme.type.body, color = ClawTheme.colors.textMuted)
-        }
-      }
-
-      else -> {
-        CronJobDetailPanel(
-          job = current,
-          editorDraft = editorDraft ?: CronEditorDraftState.from(current),
-          onEditorDraftChange = ::updateEditorDraft,
-          historyState = historyState,
-          actionState = actionState,
-          runPending = jobId in pendingCronRunJobIds,
-          operatorAdminScopeAvailable = operatorAdminScopeAvailable,
-          onRun = { viewModel.runCronJob(current.id) },
-          onToggleEnabled = {
-            viewModel.setCronJobEnabled(id = current.id, enabled = !current.enabled)
-          },
-          onSave = { edit -> viewModel.updateCronJob(original = current, edit = edit) },
-          onRefreshHistory = { viewModel.refreshCronRunHistory(current.id) },
-          onDelete = { viewModel.deleteCronJob(current.id) },
-        )
-      }
-    }
   }
 }
 
@@ -2757,6 +2442,7 @@ private fun AboutSettingsScreen(
     )
   val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val topBarHeight = statusBarHeight + ClawTopBarContentHeight
+  val topBarMetrics = clawTopBarMetrics()
   // Progressive blur, same kit as the chat header: the source is the *unpadded*
   // page layer holding the gradient plus the scrolling cards, and the bar is a
   // sibling that samples it — sampling a layer that contains the sampler would
@@ -2944,7 +2630,7 @@ private fun AboutSettingsScreen(
         chromeAlpha = chromeAlpha,
         backdrop = aboutBackdrop,
         onClick = onBack,
-        modifier = Modifier.align(Alignment.TopStart).padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = ClawTheme.spacing.sm),
+        modifier = Modifier.align(Alignment.TopStart).padding(top = statusBarHeight + ClawTopBarButtonTopInset, start = topBarMetrics.buttonInset),
       )
       Box(
         modifier =
@@ -2957,7 +2643,7 @@ private fun AboutSettingsScreen(
       ) {
         Text(
           text = nativeString("About"),
-          style = ClawTheme.type.title.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+          style = clawTopBarTitleStyle(),
           color = ClawTheme.colors.text,
           modifier =
             Modifier.graphicsLayer {
@@ -3001,12 +2687,7 @@ private fun AboutTopBarBackButton(
     onClick = onClick,
     modifier = modifier,
   ) {
-    Icon(
-      imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-      contentDescription = null,
-      modifier = Modifier.size(22.dp),
-      tint = ClawTheme.colors.text,
-    )
+    ClawTopBarBackIcon(tint = ClawTheme.colors.text)
   }
 }
 
@@ -3434,29 +3115,6 @@ private fun CronJobsPanel(
 }
 
 @Composable
-private fun UsageProvidersPanel(providers: List<GatewayUsageProviderSummary>) {
-  ClawListPanel(items = providers) { provider ->
-    UsageProviderListRow(provider = provider)
-  }
-}
-
-internal fun usageRefreshVisible(
-  requestRefreshing: Boolean,
-  summaryRefreshing: Boolean,
-): Boolean = requestRefreshing || summaryRefreshing
-
-@Composable
-private fun UsageProviderListRow(provider: GatewayUsageProviderSummary) {
-  val hasIssue = provider.error != null
-  ClawListItem(
-    title = provider.displayName,
-    subtitle = usageProviderSubtitle(provider),
-    leading = { ClawTextBadge(text = provider.displayName.uppercaseFirstGraphemeOrNull() ?: "U") },
-    trailing = { ClawStatusPill(text = if (hasIssue) nativeString("Issue") else "OK", status = if (hasIssue) ClawStatus.Warning else ClawStatus.Success) },
-  )
-}
-
-@Composable
 private fun CronJobListRow(
   job: GatewayCronJobSummary,
   onClick: () -> Unit,
@@ -3820,51 +3478,6 @@ internal fun filterCronJobs(
           listOf(job.name, job.scheduleLabel.resolveNativeText(), job.promptPreview.resolveNativeText())
             .any { it.contains(query, ignoreCase = true) }
       )
-  }
-}
-
-/** Summarizes a provider plan and most-used quota window for usage rows. */
-internal fun usageProviderSubtitle(provider: GatewayUsageProviderSummary): String {
-  provider.error?.let { return it }
-  val window = provider.windows.maxByOrNull { it.usedPercent }
-  val quota =
-    window?.let {
-      val remaining = (100.0 - it.usedPercent).coerceIn(0.0, 100.0).toInt()
-      nativeString("\${remaining}% left \${label}", remaining, it.label)
-    }
-  return listOfNotNull(provider.plan, quota).joinToString(" · ").ifBlank {
-    nativeString("No limits reported")
-  }
-}
-
-/**
- * Converts usage timestamps into short relative labels for metric panels.
- */
-internal fun formatUsageUpdated(
-  updatedAtMs: Long?,
-  nowMs: Long = System.currentTimeMillis(),
-): String {
-  val updated = updatedAtMs ?: return nativeString("Never")
-  val deltaMs = (nowMs - updated).coerceAtLeast(0L)
-  val minutes = deltaMs / 60_000L
-  val hours = minutes / 60L
-  return when {
-    minutes < 1 -> {
-      nativeString("Now")
-    }
-
-    hours < 1 -> {
-      nativeString("\${minutes}m", minutes)
-    }
-
-    hours < 24 -> {
-      nativeString("\${hours}h", hours)
-    }
-
-    else -> {
-      val days = hours / 24L
-      nativeString("\${days}d", days)
-    }
   }
 }
 
